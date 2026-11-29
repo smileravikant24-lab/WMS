@@ -727,3 +727,38 @@ test('handles Transfer Status: "no" goes to Khera Kalan (skipped by By Truck), "
   assert.equal(sSheet.getLastRow(), 2);
 });
 
+test('syncSatijaPaperTrucksToKheraPurchase_ syncs truck with Party=Satija Paper to PurchaseLog_Khera Kalan', () => {
+  const { context, source, wms } = createHarness();
+  const workflow = source.getSheetByName('Workflow');
+  const weights = wms.getSheetByName('ProductWeights');
+  weights.data.push(['BILT WHITE COPIER A4 75 GSM', 2.34]);
+
+  // Add PurchaseLog_Khera Kalan sheet to WMS
+  const kheraPurchaseHeaders = [
+    'Date', 'Mill', 'Product', 'Warehouse', 'Unit Type', 'Qty', 'Price', 'Amount', 'Bill Type', 'Qty (KG)'
+  ];
+  wms.sheets['PurchaseLog_Khera Kalan'] = new FakeSheet('PurchaseLog_Khera Kalan', [kheraPurchaseHeaders]);
+
+  // Add a sale in Workflow where Party is "SATIJA PAPER"
+  appendSource(workflow, paddedRow(70, {
+    1: 'PO-TRUCK-1',
+    18: 'SATIJA PAPER',
+    23: 'Mr. Mukesh',
+    34: 'BILL-SP-01',
+    39: '10/11/2026',
+    56: 'BILT WHITE COPIER A4 75 GSM',
+    57: 500,
+    60: 65
+  }));
+
+  context.syncByTruckData();
+
+  const kSheet = wms.getSheetByName('PurchaseLog_Khera Kalan');
+  assert.equal(kSheet.getLastRow(), 2);
+  const kHeaders = kSheet.data[0];
+  const row = kSheet.data[1];
+  assert.equal(row[kHeaders.indexOf('Warehouse')], 'Khera Kalan');
+  assert.equal(row[kHeaders.indexOf('Qty')], 500);
+  assert.equal(row[kHeaders.indexOf('Product')], 'BILT WHITE COPIER A4 75 GSM');
+});
+

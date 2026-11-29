@@ -1,0 +1,358 @@
+// ========================================================================================
+// SATIJA PAPER WMS 2.0 — KHERA KALAN SALES & PURCHASE SYNC (BUG-FREE VERSION)
+// ========================================================================================
+
+const TARGET_WMS_ID = "1J0NHuUWHj9ZtXkyVE9Jad8D1d6eMnTPMd9vtFahYjMo";
+const TARGET_SALES_TAB = "SalesLog_Khera Kalan";
+const TARGET_PURCHASE_TAB = "PurchaseLog_Khera Kalan";
+const TARGET_MASTER_TAB = "ProductMaster";
+const TARGET_STOCK_TAB = "MasterStock";
+
+const GST_SOURCE_SPREADSHEET_ID = "1yq1zQy71b2X0DYU3FWeQKquWj4mBmxqF4067O-FW8RE";
+const GST_SOURCE_SHEET_NAME = "FMS";
+const GST_START_ROW = 1383;
+
+const NON_GST_SOURCE_SPREADSHEET_ID = "1xnHhLGaLKASh0PTogx-8L9UEXtiRGivSgSNtKMAVQsU";
+const NON_GST_SOURCE_SHEET_NAME = "FMS";
+const NON_GST_START_ROW = 80;
+
+const KHERA_MIN_SYNC_DATE = "2026-10-01"; // Strict October 1, 2026 cutoff
+
+function cleanSalesText(str) {
+  return String(str || "").trim().toUpperCase().replace(/\s+/g, " ");
+}
+
+/**
+ * Normalizes Indian dates (DD/MM/YYYY [HH:mm:ss] or Date objects) to standard "yyyy-MM-dd HH:mm:ss"
+ * so that Date object in sheet and String date in FMS source produce the EXACT same unique key.
+ */
+function extractValidDate(rawDate) {
+  if (rawDate === null || rawDate === undefined || rawDate === "") return null;
+  
+  if (rawDate instanceof Date) {
+    if (isNaN(rawDate.getTime())) return null;
+    const y = rawDate.getFullYear();
+    const m = String(rawDate.getMonth() + 1).padStart(2, '0');
+    const d = String(rawDate.getDate()).padStart(2, '0');
+    const hh = String(rawDate.getHours()).padStart(2, '0');
+    const mm = String(rawDate.getMinutes()).padStart(2, '0');
+    const ss = String(rawDate.getSeconds()).padStart(2, '0');
+    return `${y}-${m}-${d} ${hh}:${mm}:${ss}`;
+  }
+
+  const str = String(rawDate).trim();
+  if (!str || str === "-" || str.toUpperCase() === "PENDING" || str.toUpperCase() === "N/A") {
+    return null;
+  }
+
+  // DD/MM/YYYY or DD-MM-YYYY with optional HH:mm:ss
+  const dMatch = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/);
+  if (dMatch) {
+    const day = String(dMatch[1]).padStart(2, '0');
+    const month = String(dMatch[2]).padStart(2, '0');
+    const year = dMatch[3];
+    const hh = String(dMatch[4] || '00').padStart(2, '0');
+    const mm = String(dMatch[5] || '00').padStart(2, '0');
+    const ss = String(dMatch[6] || '00').padStart(2, '0');
+    return `${year}-${month}-${day} ${hh}:${mm}:${ss}`;
+  }
+
+  const parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getDate()).padStart(2, '0');
+    const hh = String(parsed.getHours()).padStart(2, '0');
+    const mm = String(parsed.getMinutes()).padStart(2, '0');
+    const ss = String(parsed.getSeconds()).padStart(2, '0');
+    return `${y}-${m}-${d} ${hh}:${mm}:${ss}`;
+  }
+  return null;
+}
+
+function isDatePreOctober(dateStr) {
+  if (!dateStr) return true;
+  const match = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (match) {
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    if (y < 2026 || (y === 2026 && m < 10)) return true;
+  }
+  return false;
+}
+
+function normalizeKheraProduct_(raw) {
+  if (typeof normalizeProductDisplayName_ === 'function') {
+    return normalizeProductDisplayName_(raw);
+  }
+  if (!raw) return '';
+  const s = String(raw).trim();
+  if (/copier\s*plain|plain\s*copier/i.test(s)) {
+    return s.replace(/copier\s*plain/i, 'WHITE COPIER').replace(/plain\s*copier/i, 'WHITE COPIER');
+  }
+  return s;
+}
+
+function forceRunSync() {
+  console.log("Force running sync directly (No Lock)...");
+  runCoreSync();
+}
+
+function syncKheraKalanSales() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) {
+    Logger.log("Khera Sales Sync busy, will run on next 10-min tick.");
+    return;
+  }
+  try {
+    runCoreSync();
+  } catch (err) {
+    Logger.log("Khera Sales Sync Safe Catch: " + err.message);
+  } finally {
+    try { lock.releaseLock(); } catch(e) {}
+  }
+}
+
+function runCoreSync() {
+  try {
+    const ssTarget = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(TARGET_WMS_ID);
+    const targetSalesSheet = ssTarget.getSheetByName(TARGET_SALES_TAB);
+    const productMasterSheet = ssTarget.getSheetByName(TARGET_MASTER_TAB);
+    const masterStockSheet = ssTarget.getSheetByName(TARGET_STOCK_TAB);
+
+    if (!targetSalesSheet || !productMasterSheet || !masterStockSheet) {
+      Logger.log("Required sheets not found in WMS target spreadsheet.");
+      return;
+    }
+
+    // 1. ProductMaster -> Mill Map
+    const masterData = productMasterSheet.getDataRange().getValues();
+    const millMap = {};
+    for (let i = 1; i < masterData.length; i++) {
+      const categoryMill = String(masterData[i][1]).trim();
+      const productName = cleanSalesText(masterData[i][2]);
+      if (productName && categoryMill) {
+        millMap[productName] = categoryMill;
+      }
+    }
+
+    // 2. MasterStock -> Cost Price Map (Warehouse: Khera Kalan)
+    const stockData = masterStockSheet.getDataRange().getValues();
+    const costGstMap = {};
+    const costNonGstMap = {};
+
+    for (let i = 1; i < stockData.length; i++) {
+      const pName = cleanSalesText(stockData[i][1]);
+      const warehouse = cleanSalesText(stockData[i][2]);
+      const avgGst = Number(stockData[i][4]) || 0;
+      const avgNonGst = Number(stockData[i][5]) || 0;
+
+      if (warehouse.includes("KHERA") && pName) {
+        costGstMap[pName] = avgGst;
+        costNonGstMap[pName] = avgNonGst;
+      }
+    }
+
+    // 3. Existing Records Deduplication
+    const existingEntries = new Set();
+    const targetLastRow = targetSalesSheet.getLastRow();
+    if (targetLastRow > 1) {
+      const existingData = targetSalesSheet.getRange(2, 1, targetLastRow - 1, 11).getValues();
+      for (let i = 0; i < existingData.length; i++) {
+        const dt = extractValidDate(existingData[i][0]) || "";
+        const party = cleanSalesText(existingData[i][4]);
+        const prod = cleanSalesText(existingData[i][6]);
+        const normProd = cleanSalesText(normalizeKheraProduct_(existingData[i][6]));
+        const bType = String(existingData[i][8]).trim().toUpperCase();
+        const qty = Number(existingData[i][9]) || 0;
+        const rate = Number(existingData[i][10]) || 0;
+
+        existingEntries.add(`${dt}|${party}|${prod}|${qty}|${rate}|${bType}`);
+        existingEntries.add(`${dt}|${party}|${normProd}|${qty}|${rate}|${bType}`);
+        if (dt.length >= 10) {
+          existingEntries.add(`${dt.substring(0, 10)}|${party}|${normProd}|${qty}|${rate}|${bType}`);
+        }
+      }
+    }
+
+    const rowsToInsert = [];
+
+    // GST Sync (Starts from GST_START_ROW = 1383)
+    try {
+      const ssGstSource = SpreadsheetApp.openById(GST_SOURCE_SPREADSHEET_ID);
+      const gstSheet = ssGstSource.getSheetByName(GST_SOURCE_SHEET_NAME);
+      const gstLastRow = gstSheet ? gstSheet.getLastRow() : 0;
+
+      if (gstSheet && gstLastRow >= GST_START_ROW) {
+        const numRows = gstLastRow - GST_START_ROW + 1;
+        const gstRawData = gstSheet.getRange(GST_START_ROW, 1, numRows, 55).getValues();
+
+        for (let r = 0; r < gstRawData.length; r++) {
+          const row = gstRawData[r];
+          const rawDate = row[54]; // Col BC: Delivery Date
+          const validDate = extractValidDate(rawDate);
+          if (!validDate || isDatePreOctober(validDate)) continue;
+
+          const salesPerson = String(row[7] || "").trim();
+          const partyName   = String(row[2] || "").trim();
+          const rawProduct  = String(row[18] || "").trim();
+          const qty         = Number(row[19]) || 0;
+          const rate        = Number(row[21]) || 0;
+          const discount    = Number(row[22]) || 0;
+          const colYFreight = Number(row[24]) || 0; // Col Y: Freight (Item)
+          const baseAmount  = Number((qty * rate - discount).toFixed(2));
+          const rawAmount   = Number(row[25]) || baseAmount; // Col Z: Amount
+          const colAAVal    = Number(row[26]) || 0; // Col AA: Item Value + Freight
+
+          if (!rawProduct || qty <= 0) continue;
+
+          // SAHI FREIGHT LOGIC:
+          let freight = 0;
+          if (colYFreight > 0) {
+            freight = colYFreight;
+          } else if (colAAVal > rawAmount) {
+            freight = Number((colAAVal - rawAmount).toFixed(2));
+          }
+
+          // Auto-normalize Product to BILT WHITE COPIER
+          const normalizedProd = normalizeKheraProduct_(rawProduct);
+          const cleanedProd = cleanSalesText(normalizedProd);
+          const mill = millMap[cleanedProd] || millMap[cleanSalesText(rawProduct)] || "";
+          const costPrice = costGstMap[cleanedProd] || costGstMap[cleanSalesText(rawProduct)] || 0;
+          const profit = Number((rawAmount - (costPrice * qty) - freight).toFixed(2));
+
+          const uniqueKey = `${validDate}|${cleanSalesText(partyName)}|${cleanedProd}|${qty}|${rate}|GST`;
+          const dayKey = `${validDate.substring(0, 10)}|${cleanSalesText(partyName)}|${cleanedProd}|${qty}|${rate}|GST`;
+
+          if (!existingEntries.has(uniqueKey) && !existingEntries.has(dayKey)) {
+            rowsToInsert.push([
+              validDate, salesPerson, "", "", partyName, mill, normalizedProd,
+              "Khera Kalan", "GST", qty, rate, discount, rawAmount, freight, "No", costPrice, profit
+            ]);
+            existingEntries.add(uniqueKey);
+            existingEntries.add(dayKey);
+          }
+        }
+      }
+    } catch (errG) {
+      Logger.log("[GST Sync Warning]: " + errG.message);
+    }
+
+    // Non-GST Sync (Starts from NON_GST_START_ROW = 80)
+    try {
+      const ssNonGstSource = SpreadsheetApp.openById(NON_GST_SOURCE_SPREADSHEET_ID);
+      const nonGstSheet = ssNonGstSource.getSheetByName(NON_GST_SOURCE_SHEET_NAME);
+      const nonGstLastRow = nonGstSheet ? nonGstSheet.getLastRow() : 0;
+
+      if (nonGstSheet && nonGstLastRow >= NON_GST_START_ROW) {
+        const numRows = nonGstLastRow - NON_GST_START_ROW + 1;
+        const nonGstRawData = nonGstSheet.getRange(NON_GST_START_ROW, 1, numRows, 37).getValues();
+
+        for (let r = 0; r < nonGstRawData.length; r++) {
+          const row = nonGstRawData[r];
+          const rawDate = row[36]; // Col AK: Date
+          const validDate = extractValidDate(rawDate);
+          if (!validDate || isDatePreOctober(validDate)) continue;
+
+          const salesPerson = String(row[6] || "").trim();
+          const partyName   = String(row[2] || "").trim();
+          const colQContent = String(row[16] || "").trim();
+          if (!colQContent) continue;
+
+          const segments = colQContent.split("|");
+          for (let s = 0; s < segments.length; s++) {
+            const seg = segments[s].trim();
+            if (!seg) continue;
+
+            const regex = /^(.*?)\s*\(\s*(\d+(?:\.\d+)?)\s*([^)]*)\)\s*(?:=|\@|\:)?\s*(\d+(?:\.\d+)?)/i;
+            const match = seg.match(regex);
+
+            let prodName = "";
+            let qty = 0;
+            let rate = 0;
+
+            if (match) {
+              prodName = match[1].trim();
+              qty = Number(match[2]) || 0;
+              rate = Number(match[4]) || 0;
+            } else {
+              const lastParenOpen = seg.lastIndexOf("(");
+              const lastParenClose = seg.lastIndexOf(")");
+              if (lastParenOpen !== -1 && lastParenClose > lastParenOpen) {
+                prodName = seg.substring(0, lastParenOpen).trim();
+                const inside = seg.substring(lastParenOpen + 1, lastParenClose);
+                const after = seg.substring(lastParenClose + 1);
+                const qM = inside.match(/(\d+(?:\.\d+)?)/);
+                if (qM) qty = Number(qM[1]);
+                const rM = after.match(/(\d+(?:\.\d+)?)/);
+                if (rM) rate = Number(rM[1]);
+              }
+            }
+
+            if (!prodName || qty <= 0) continue;
+
+            const amount = Number((qty * rate).toFixed(2));
+            const normalizedProd = normalizeKheraProduct_(prodName);
+            const cleanedProd = cleanSalesText(normalizedProd);
+            const mill = millMap[cleanedProd] || millMap[cleanSalesText(prodName)] || "";
+            const costPrice = costNonGstMap[cleanedProd] || costNonGstMap[cleanSalesText(prodName)] || 0;
+            const freight = 0;
+            const profit = Number((((rate - costPrice) * qty) - freight).toFixed(2));
+
+            const uniqueKey = `${validDate}|${cleanSalesText(partyName)}|${cleanedProd}|${qty}|${rate}|NON-GST`;
+            const dayKey = `${validDate.substring(0, 10)}|${cleanSalesText(partyName)}|${cleanedProd}|${qty}|${rate}|NON-GST`;
+
+            if (!existingEntries.has(uniqueKey) && !existingEntries.has(dayKey)) {
+              rowsToInsert.push([
+                validDate, salesPerson, "", "", partyName, mill, normalizedProd,
+                "Khera Kalan", "NON-GST", qty, rate, 0, amount, freight, "No", costPrice, profit
+              ]);
+              existingEntries.add(uniqueKey);
+              existingEntries.add(dayKey);
+            }
+          }
+        }
+      }
+    } catch (errN) {
+      Logger.log("[Non-GST Sync Warning]: " + errN.message);
+    }
+
+    if (rowsToInsert.length > 0) {
+      let realLastRow = targetSalesSheet.getLastRow();
+      const colAValues = targetSalesSheet.getRange(1, 1, Math.max(1, realLastRow), 1).getValues();
+      for (let i = colAValues.length - 1; i >= 0; i--) {
+        if (colAValues[i][0] !== "" && colAValues[i][0] !== null) {
+          realLastRow = Math.max(realLastRow, i + 1);
+          break;
+        }
+      }
+
+      const appendStartRow = realLastRow + 1;
+      const targetRange = targetSalesSheet.getRange(appendStartRow, 1, rowsToInsert.length, 17);
+      targetRange.setValues(rowsToInsert);
+      targetRange.setBorder(true, true, true, true, true, true, "#000000", SpreadsheetApp.BorderStyle.SOLID);
+      SpreadsheetApp.flush();
+      Logger.log(`✓ SUCCESS: ${rowsToInsert.length} Rows inserted into SalesLog_Khera Kalan.`);
+    }
+  } catch (err) {
+    Logger.log("[runCoreSync Error]: " + err.message);
+  }
+}
+
+function setupKheraKalanAutoTrigger() {
+  const triggers = ScriptApp.getProjectTriggers();
+  for (let i = 0; i < triggers.length; i++) {
+    const handler = triggers[i].getHandlerFunction();
+    if (handler === "syncKheraKalanSales" || handler === "runCoreSync" || handler === "forceRunSync") {
+      try { ScriptApp.deleteTrigger(triggers[i]); } catch(e) {}
+    }
+  }
+
+  ScriptApp.newTrigger("syncKheraKalanSales")
+    .timeBased()
+    .everyMinutes(10)
+    .create();
+
+  console.log("✓ Success: Har 10 minute ka Automatic Trigger set ho gaya hai!");
+  syncKheraKalanSales();
+}

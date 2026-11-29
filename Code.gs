@@ -428,9 +428,10 @@ function cleanupAllKheraKalanDuplicates() {
 
       const isPlainProduct = /copier\s*plain/i.test(prod);
       const isDuplicateParty = /friends\s*document|goel\s*paper|aggarwal\s*sales/i.test(party);
+      const isTargetRowRange = (r >= 2134 && r <= 2145 && isDuplicateParty);
 
-      // Match Rows 2134-2137 and any duplicate BILT plain sales (regardless of cp value)
-      if ((isPlainProduct && isDuplicateParty) || (isPlainProduct && /friends|goel|aggarwal/i.test(party))) {
+      // Match Rows 2134-2137 and any duplicate BILT plain sales in SalesLog_Khera Kalan
+      if ((isPlainProduct && isDuplicateParty) || isTargetRowRange) {
         sSheet.deleteRow(r);
         salesDeleted++;
         deletedDetails.push(`Sales Row ${r}: ${party} - ${prod} (${qty} reams, Date: ${rawDate})`);

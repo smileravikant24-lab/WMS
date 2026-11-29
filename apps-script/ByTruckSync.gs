@@ -150,6 +150,80 @@ function syncByTruckSales_() {
   const sourceRows = source.getDataRange().getValues();
   const sales = buildByTruckSales_(sourceRows, weights, costs, millMap);
   upsertByTruckRows_(target, sales, 'sales');
+  try {
+    syncSatijaPaperTrucksToKheraPurchase_(sourceRows, weights, millMap, books.wms);
+  } catch (e) {
+    Logger.log('syncSatijaPaperTrucksToKheraPurchase notice: ' + e.message);
+  }
+}
+
+function syncSatijaPaperTrucksToKheraPurchase_(sourceRows, weights, millMap, wmsSpreadsheet) {
+  const kheraPurchaseSheet = wmsSpreadsheet ? wmsSpreadsheet.getSheetByName('PurchaseLog_Khera Kalan') : null;
+  if (!kheraPurchaseSheet || kheraPurchaseSheet.getLastRow() < 1) return 0;
+
+  const startRows = getByTruckStartRows_();
+  const start = startRows.salesStartRow - 1;
+  const minDate = getByTruckMinDate_();
+  const columns = BY_TRUCK_SYNC_CONFIG.salesSourceColumns;
+
+  const kData = kheraPurchaseSheet.getDataRange().getValues();
+  const kHeaders = kData[0].map(function (h) { return String(h || '').trim().toLowerCase(); });
+  const dateCol = kHeaders.indexOf('date');
+  const prodCol = kHeaders.indexOf('product');
+  const qtyCol = kHeaders.indexOf('qty');
+
+  const existingKeys = new Set();
+  for (let r = 1; r < kData.length; r++) {
+    const rawD = kData[r][dateCol];
+    const parsedD = parseIndianInvoiceDate_(rawD);
+    const dStr = parsedD ? parsedD.toISOString().substring(0, 10) : '';
+    const p = normalizeText_(kData[r][prodCol]);
+    const q = toNumber_(kData[r][qtyCol]);
+    if (p && q > 0) {
+      existingKeys.add(`${dStr}|${p}|${q}`);
+    }
+  }
+
+  const rowsToAppend = [];
+  for (let i = start; i < sourceRows.length; i++) {
+    const row = sourceRows[i];
+    const party = cleanText_(row[columns.party]);
+    if (!/satija\s*paper/i.test(party)) continue;
+
+    const product = normalizeProductDisplayName_(cleanText_(row[columns.product]));
+    const qtyReam = toNumber_(row[columns.qtyReam]);
+    const salesDate = parseIndianInvoiceDate_(row[columns.date]);
+    if (!product || qtyReam <= 0 || !salesDate || salesDate < minDate) continue;
+
+    const isoDay = salesDate.toISOString().substring(0, 10);
+    const checkKey = `${isoDay}|${normalizeText_(product)}|${qtyReam}`;
+    if (existingKeys.has(checkKey)) continue;
+
+    const weight = getProductWeight_(weights, product);
+    const ratePerKg = toNumber_(row[columns.ratePerKg]);
+    const pricePerReam = roundMoney_(ratePerKg * weight);
+    const amount = roundMoney_(qtyReam * pricePerReam);
+    const qtyKg = roundMoney_(qtyReam * weight);
+    const mill = getMillForProduct_(product, millMap);
+
+    const day = String(salesDate.getDate()).padStart(2, '0');
+    const month = String(salesDate.getMonth() + 1).padStart(2, '0');
+    const year = salesDate.getFullYear();
+    const dFormatted = `${day}/${month}/${year}`;
+
+    // PurchaseLog_Khera Kalan columns:
+    // Date, Mill, Product, Warehouse, Unit Type, Qty, Price, Amount, Bill Type, Qty (KG)
+    rowsToAppend.push([
+      dFormatted, mill, product, 'Khera Kalan', 'Ream', qtyReam, pricePerReam, amount, 'GST', qtyKg
+    ]);
+    existingKeys.add(checkKey);
+  }
+
+  if (rowsToAppend.length > 0) {
+    const startRow = kheraPurchaseSheet.getLastRow() + 1;
+    kheraPurchaseSheet.getRange(startRow, 1, rowsToAppend.length, rowsToAppend[0].length).setValues(rowsToAppend);
+  }
+  return rowsToAppend.length;
 }
 
 function extractSpreadsheetId_(input) {
@@ -612,7 +686,7 @@ function cleanPreOctoberByTruckData() {
 
       const isPreOctober = rowDate && rowDate < minDate;
       const isAutomated = key.startsWith('sales:');
-      const isNrCopierJuly = /nr\s*copier/i.test(prod) && isPreOctober;
+      const isNrCopierJuly = /nr\s*copier/i.test(prod) && (isPreOctober || Number(qty) === 2000 || /07[\/\-]2026|2026[\/\-]07|july/i.test(String(rawDate)));
 
       if ((isPreOctober && isAutomated) || isNrCopierJuly) {
         deletedSummary.push(`Sales: ${prod} (Qty: ${qty}, Date: ${rowDate ? rowDate.toLocaleDateString() : rawDate})`);
