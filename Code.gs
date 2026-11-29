@@ -537,18 +537,7 @@ function autoSyncPurchaseLogKheraKalan() {
   return { status: 'disabled', message: 'Khera Kalan purchase auto-sync is permanently disabled.' };
 }
 
-function syncKheraKalanSales() {
-  Logger.log('[syncKheraKalanSales] Neutralized: Permanently disabled. Deleting any active trigger.');
-  try {
-    const triggers = ScriptApp.getProjectTriggers();
-    triggers.forEach(t => {
-      if (t.getHandlerFunction() === 'syncKheraKalanSales') {
-        try { ScriptApp.deleteTrigger(t); } catch (e) {}
-      }
-    });
-  } catch (e) {}
-  return { status: 'disabled', message: 'Khera Kalan sales auto-sync is permanently disabled.' };
-}
+
 
 function autoSyncSalesAndKheraKalan() {
   Logger.log('[autoSyncSalesAndKheraKalan] Neutralized. Deleting any active trigger.');
@@ -1199,7 +1188,7 @@ function activateAllWMSTriggers() {
     Logger.log('syncMasterStockBackground error: ' + e.message);
   }
 
-  // 5. 10-Minute By Truck Sync (Purchase + Sales By Truck)
+  // 5. 10-Minute By Truck Sync (Purchase + Sales By Truck + Satija Paper Inward)
   try {
     ScriptApp.newTrigger('syncByTruckData')
       .timeBased()
@@ -1210,8 +1199,18 @@ function activateAllWMSTriggers() {
     Logger.log('syncByTruckData error: ' + e.message);
   }
 
-  // NOTE: Khera Kalan sync triggers (syncKheraKalanSales, autoSyncPurchaseLogKheraKalan)
-  // are permanently stopped to prevent duplicate rows.
+  // 6. 10-Minute Khera Kalan Sales Sync (GST & Non-GST FMS with strict start rows 1383/80)
+  try {
+    if (typeof syncKheraKalanSales === 'function') {
+      ScriptApp.newTrigger('syncKheraKalanSales')
+        .timeBased()
+        .everyMinutes(10)
+        .create();
+      created.push('📦 syncKheraKalanSales (Khera Sales Auto-Sync - Har 10 min)');
+    }
+  } catch (e) {
+    Logger.log('syncKheraKalanSales trigger error: ' + e.message);
+  }
 
   // 6. Run an immediate sync right now
   let syncRes = { newRowsFound: 0 };
@@ -1304,6 +1303,19 @@ function setupAllSyncTriggers() {
     created.push('syncByTruckData (Purchase + Sales By Truck - Har 10 min)');
   } catch (e) {
     Logger.log('syncByTruckData trigger error: ' + e.message);
+  }
+
+  // Khera Kalan Sales (GST & Non-GST FMS)
+  try {
+    if (typeof syncKheraKalanSales === 'function') {
+      ScriptApp.newTrigger('syncKheraKalanSales')
+        .timeBased()
+        .everyMinutes(10)
+        .create();
+      created.push('syncKheraKalanSales (Khera Sales Auto-Sync - Har 10 min)');
+    }
+  } catch (e) {
+    Logger.log('syncKheraKalanSales trigger error: ' + e.message);
   }
 
   const msg = `✅ WMS Triggers Setup Complete!\n\n` +
