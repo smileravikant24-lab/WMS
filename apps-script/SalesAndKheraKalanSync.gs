@@ -1,22 +1,21 @@
 // ========================================================================================
-// SATIJA PAPER WMS 2.0 — KHERA KALAN SALES & PURCHASE SYNC (BUG-FREE VERSION)
+// SATIJA PAPER WMS 2.0 — KHERA KALAN SALES & PURCHASE SYNC (SAFE NAMESPACED VERSION)
 // ========================================================================================
 
-const TARGET_WMS_ID = "1J0NHuUWHj9ZtXkyVE9Jad8D1d6eMnTPMd9vtFahYjMo";
-const TARGET_SALES_TAB = "SalesLog_Khera Kalan";
-const TARGET_PURCHASE_TAB = "PurchaseLog_Khera Kalan";
-const TARGET_MASTER_TAB = "ProductMaster";
-const TARGET_STOCK_TAB = "MasterStock";
-
-const GST_SOURCE_SPREADSHEET_ID = "1yq1zQy71b2X0DYU3FWeQKquWj4mBmxqF4067O-FW8RE";
-const GST_SOURCE_SHEET_NAME = "FMS";
-const GST_START_ROW = 1383;
-
-const NON_GST_SOURCE_SPREADSHEET_ID = "1xnHhLGaLKASh0PTogx-8L9UEXtiRGivSgSNtKMAVQsU";
-const NON_GST_SOURCE_SHEET_NAME = "FMS";
-const NON_GST_START_ROW = 80;
-
-const KHERA_MIN_SYNC_DATE = "2026-10-01"; // Strict October 1, 2026 cutoff
+var KHERA_SYNC_CONFIG = {
+  wmsId: "1J0NHuUWHj9ZtXkyVE9Jad8D1d6eMnTPMd9vtFahYjMo",
+  salesTab: "SalesLog_Khera Kalan",
+  purchaseTab: "PurchaseLog_Khera Kalan",
+  masterTab: "ProductMaster",
+  stockTab: "MasterStock",
+  gstSourceId: "1yq1zQy71b2X0DYU3FWeQKquWj4mBmxqF4067O-FW8RE",
+  gstSheetName: "FMS",
+  gstStartRow: 1383,
+  nonGstSourceId: "1xnHhLGaLKASh0PTogx-8L9UEXtiRGivSgSNtKMAVQsU",
+  nonGstSheetName: "FMS",
+  nonGstStartRow: 80,
+  minSyncDate: "2026-10-01"
+};
 
 function cleanSalesText(str) {
   return String(str || "").trim().toUpperCase().replace(/\s+/g, " ");
@@ -115,10 +114,10 @@ function syncKheraKalanSales() {
 
 function runCoreSync() {
   try {
-    const ssTarget = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(TARGET_WMS_ID);
-    const targetSalesSheet = ssTarget.getSheetByName(TARGET_SALES_TAB);
-    const productMasterSheet = ssTarget.getSheetByName(TARGET_MASTER_TAB);
-    const masterStockSheet = ssTarget.getSheetByName(TARGET_STOCK_TAB);
+    const ssTarget = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(KHERA_SYNC_CONFIG.wmsId);
+    const targetSalesSheet = ssTarget.getSheetByName(KHERA_SYNC_CONFIG.salesTab);
+    const productMasterSheet = ssTarget.getSheetByName(KHERA_SYNC_CONFIG.masterTab);
+    const masterStockSheet = ssTarget.getSheetByName(KHERA_SYNC_CONFIG.stockTab);
 
     if (!targetSalesSheet || !productMasterSheet || !masterStockSheet) {
       Logger.log("Required sheets not found in WMS target spreadsheet.");
@@ -177,15 +176,16 @@ function runCoreSync() {
 
     const rowsToInsert = [];
 
-    // GST Sync (Starts from GST_START_ROW = 1383)
+    // GST Sync (Starts from KHERA_SYNC_CONFIG.gstStartRow = 1383)
     try {
-      const ssGstSource = SpreadsheetApp.openById(GST_SOURCE_SPREADSHEET_ID);
-      const gstSheet = ssGstSource.getSheetByName(GST_SOURCE_SHEET_NAME);
+      const ssGstSource = SpreadsheetApp.openById(KHERA_SYNC_CONFIG.gstSourceId);
+      const gstSheet = ssGstSource.getSheetByName(KHERA_SYNC_CONFIG.gstSheetName);
       const gstLastRow = gstSheet ? gstSheet.getLastRow() : 0;
+      const gstStartRow = KHERA_SYNC_CONFIG.gstStartRow;
 
-      if (gstSheet && gstLastRow >= GST_START_ROW) {
-        const numRows = gstLastRow - GST_START_ROW + 1;
-        const gstRawData = gstSheet.getRange(GST_START_ROW, 1, numRows, 55).getValues();
+      if (gstSheet && gstLastRow >= gstStartRow) {
+        const numRows = gstLastRow - gstStartRow + 1;
+        const gstRawData = gstSheet.getRange(gstStartRow, 1, numRows, 55).getValues();
 
         for (let r = 0; r < gstRawData.length; r++) {
           const row = gstRawData[r];
@@ -238,15 +238,16 @@ function runCoreSync() {
       Logger.log("[GST Sync Warning]: " + errG.message);
     }
 
-    // Non-GST Sync (Starts from NON_GST_START_ROW = 80)
+    // Non-GST Sync (Starts from KHERA_SYNC_CONFIG.nonGstStartRow = 80)
     try {
-      const ssNonGstSource = SpreadsheetApp.openById(NON_GST_SOURCE_SPREADSHEET_ID);
-      const nonGstSheet = ssNonGstSource.getSheetByName(NON_GST_SOURCE_SHEET_NAME);
+      const ssNonGstSource = SpreadsheetApp.openById(KHERA_SYNC_CONFIG.nonGstSourceId);
+      const nonGstSheet = ssNonGstSource.getSheetByName(KHERA_SYNC_CONFIG.nonGstSheetName);
       const nonGstLastRow = nonGstSheet ? nonGstSheet.getLastRow() : 0;
+      const nonGstStartRow = KHERA_SYNC_CONFIG.nonGstStartRow;
 
-      if (nonGstSheet && nonGstLastRow >= NON_GST_START_ROW) {
-        const numRows = nonGstLastRow - NON_GST_START_ROW + 1;
-        const nonGstRawData = nonGstSheet.getRange(NON_GST_START_ROW, 1, numRows, 37).getValues();
+      if (nonGstSheet && nonGstLastRow >= nonGstStartRow) {
+        const numRows = nonGstLastRow - nonGstStartRow + 1;
+        const nonGstRawData = nonGstSheet.getRange(nonGstStartRow, 1, numRows, 37).getValues();
 
         for (let r = 0; r < nonGstRawData.length; r++) {
           const row = nonGstRawData[r];
