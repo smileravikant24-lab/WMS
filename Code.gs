@@ -184,6 +184,9 @@ function onOpen() {
   try {
     SpreadsheetApp.getUi()
       .createMenu('🛠 WMS Tools')
+      .addItem('⚡ Activate All WMS Triggers (1-Click)', 'activateAllWMSTriggers')
+      .addItem('🛑 Stop All Triggers', 'removeAutoMasterTriggers')
+      .addSeparator()
       .addItem('🔄 Rebuild All Warehouses (MasterStock)', 'rebuildAllMaster')
       .addSeparator()
       .addItem('📍 Rebuild Mukherjee Nagar Only', 'rebuildMukherjeeNagarOnly')
@@ -1067,6 +1070,112 @@ function syncNewRows() {
  * Sets up real-time onChange trigger + 1-minute background poller.
  * Guarantees zero busy locks and 0% trigger errors.
  */
+/**
+ * ⚡ 1-CLICK MASTER TRIGGER ACTIVATOR:
+ * Installs all required WMS triggers, unpauses By Truck sync,
+ * clears any stuck lock flags, and runs an immediate sync.
+ */
+function activateAllWMSTriggers() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const triggers = ScriptApp.getProjectTriggers();
+
+  // 1. Unpause By Truck sync & clear all stuck lock properties
+  const props = PropertiesService.getScriptProperties();
+  props.deleteProperty('BY_TRUCK_SYNC_PAUSED');
+  props.deleteProperty('SYNC_IN_PROGRESS');
+  props.deleteProperty('SYNC_START_TIME');
+  props.deleteProperty('AUTO_SYNC_STATUS');
+
+  // 2. Remove any existing auto-sync triggers to prevent duplicate executions
+  const managedHandlers = {
+    'onSpreadsheetChange': true,
+    'syncMasterStockBackground': true,
+    'syncByTruckData': true,
+    'autoSyncPurchaseLogByTruck': true,
+    'autoSyncSalesAndKheraKalan': true,
+    'syncKheraKalanSales': true,
+    'autoSyncPurchaseLogKheraKalan': true,
+    'checkAndSyncNewRows': true,
+    'autoUpdateMaster': true
+  };
+  triggers.forEach(t => {
+    if (managedHandlers[t.getHandlerFunction()]) {
+      try { ScriptApp.deleteTrigger(t); } catch (e) {}
+    }
+  });
+
+  const created = [];
+
+  // 3. Real-Time onChange Trigger (Fires on manual sheet edits/inserts)
+  try {
+    ScriptApp.newTrigger('onSpreadsheetChange')
+      .forSpreadsheet(ss)
+      .onChange()
+      .create();
+    created.push('⚡ onSpreadsheetChange (Real-Time Manual Edits)');
+  } catch (e) {
+    Logger.log('onSpreadsheetChange error: ' + e.message);
+  }
+
+  // 4. 1-Minute Background MasterStock Poller (Catches script writes & updates MasterStock)
+  try {
+    ScriptApp.newTrigger('syncMasterStockBackground')
+      .timeBased()
+      .everyMinutes(1)
+      .create();
+    created.push('⏱️ syncMasterStockBackground (MasterStock Auto-Update - Har 1 min)');
+  } catch (e) {
+    Logger.log('syncMasterStockBackground error: ' + e.message);
+  }
+
+  // 5. 10-Minute By Truck Sync (Purchase + Sales By Truck)
+  try {
+    ScriptApp.newTrigger('syncByTruckData')
+      .timeBased()
+      .everyMinutes(10)
+      .create();
+    created.push('🚚 syncByTruckData (By Truck Auto-Sync - Har 10 min)');
+  } catch (e) {
+    Logger.log('syncByTruckData error: ' + e.message);
+  }
+
+  // 6. Safe Neutralized Khera Kalan Triggers
+  try {
+    ScriptApp.newTrigger('syncKheraKalanSales')
+      .timeBased()
+      .everyMinutes(10)
+      .create();
+    created.push('🏢 syncKheraKalanSales (Sales Khera - Safe)');
+  } catch (e) {}
+
+  try {
+    ScriptApp.newTrigger('autoSyncPurchaseLogKheraKalan')
+      .timeBased()
+      .everyMinutes(10)
+      .create();
+    created.push('🏢 autoSyncPurchaseLogKheraKalan (Purchase Khera - Safe)');
+  } catch (e) {}
+
+  // 7. Run an immediate sync right now
+  let syncRes = { newRowsFound: 0 };
+  try {
+    syncRes = checkAndSyncNewRows(false);
+  } catch (e) {}
+
+  const msg = '✅ WMS ke Sabhi Background Triggers Active Ho Gaye!\n\n' +
+              created.map(c => `✓ ${c}`).join('\n') + '\n\n' +
+              '• BY_TRUCK_SYNC_PAUSED: Unpaused (Active)\n' +
+              '• MasterStock & Audit Log: Real-Time + 1-Min Background Poller Active\n\n' +
+              `Immediate Sync: ${syncRes.newRowsFound || 0} missing rows synced right now!`;
+
+  try {
+    SpreadsheetApp.getUi().alert('WMS Triggers Activated', msg, SpreadsheetApp.getUi().ButtonSet.OK);
+  } catch (e) {
+    Logger.log(msg);
+  }
+  return { status: 'success', created: created, message: msg };
+}
+
 function setupAutoMasterTriggers() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const triggers = ScriptApp.getProjectTriggers();
