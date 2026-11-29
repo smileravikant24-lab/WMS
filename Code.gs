@@ -170,25 +170,11 @@ function onOpen() {
   try {
     SpreadsheetApp.getUi()
       .createMenu('🛠 WMS Tools')
-      .addItem('🚨 RESTORE 2:00 PM PREVIOUS STOCK (Emergency Clean)', 'RESTORE_PRE_2PM_STOCK_AND_CLEANUP')
-      .addSeparator()
-      .addItem('🧹 1-CLICK: Clean All Khera Kalan Duplicates (Purchase & Sales) & Rebuild', 'cleanupAllKheraKalanDuplicates')
-      .addItem('🗑️ Delete Khera Kalan Duplicate Purchases (30/10 & 04/11)', 'deleteKheraKalanDuplicateRows263_264')
-      .addItem('🗑️ Delete Khera Kalan Duplicate Sales (13/11 & 26/11)', 'deleteKheraKalanSalesDuplicateRows')
-      .addSeparator()
-      .addItem('✅ Health Check (Master vs Logs)', 'showHealthCheck')
-      .addItem('⚡ Quick Reset 0-Stock Prices (Instant)', 'resetZeroStockPrices')
-      .addItem('⚡ Backfill Missing Non-GST Prices from Purchase Logs', 'backfillMissingNonGstPrices')
-      .addItem('🛠️ Fix Freight & Profit in Khera Sales (Rows 1939-1947+)', 'fixKheraKalanSalesFreightAndProfit')
-      .addItem('🔄 Fix BILT Plain ➔ White (All Warehouses & Logs)', 'fixAllBiltPlainToWhite')
-      .addItem('📑 Clean "Plain" in Purchase Source Sheet (Orders Readable)', 'fixPurchaseSourceBiltPlainToWhite')
+      .addItem('🔄 Rebuild All Warehouses (MasterStock)', 'rebuildAllMaster')
       .addSeparator()
       .addItem('📍 Rebuild Mukherjee Nagar Only', 'rebuildMukherjeeNagarOnly')
       .addItem('📍 Rebuild Khera Kalan Only', 'rebuildKheraKalanOnly')
       .addItem('📍 Rebuild By Truck Only', 'rebuildByTruckOnly')
-      .addSeparator()
-      .addItem('🛑 Auto-Master & Sync Triggers Band Karein (Stop All Triggers)', 'removeAutoMasterTriggers')
-      .addItem('🔓 Unlock System / Clear Stuck Triggers (System Busy Fix)', 'cleanupStuckTriggersAndLocks')
       .addToUi();
   } catch (e) {}
 }
