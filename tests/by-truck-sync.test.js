@@ -762,3 +762,40 @@ test('syncSatijaPaperTrucksToKheraPurchase_ syncs truck with Party=Satija Paper 
   assert.equal(row[kHeaders.indexOf('Product')], 'BILT WHITE COPIER A4 75 GSM');
 });
 
+test('syncKheraPurchasesFromOrders_ syncs Orders row with Transfer Status=no to PurchaseLog_Khera Kalan (e.g. 1260 reams)', () => {
+  const { context, source, wms } = createHarness();
+  const orders = source.getSheetByName('Orders (Readable)');
+  const weights = wms.getSheetByName('ProductWeights');
+  weights.data.push(['BILT WHITE COPIER A4 70 GSM', 2.18]);
+  weights.data.push(['BILT WHITE COPIER A4 75 GSM', 2.34]);
+
+  const kheraPurchaseHeaders = [
+    'Date', 'Mill', 'Product', 'Warehouse', 'Unit Type', 'Qty', 'Price', 'Amount', 'Bill Type', 'Qty (KG)'
+  ];
+  wms.sheets['PurchaseLog_Khera Kalan'] = new FakeSheet('PurchaseLog_Khera Kalan', [kheraPurchaseHeaders]);
+
+  // Order with Transfer Status = 'no' (e.g. Row 287 in Orders: PO 153, 2746.8 Kg = 1260 Reams)
+  appendSource(orders, paddedRow(30, {
+    0: 'PO-SP/26-27/0153',
+    3: 'BILT WHITE COPIER A4 70 GSM',
+    6: 63,
+    7: 2746.8,
+    22: '01/11/2026 13:51',
+    25: 'no',
+    28: 0,
+    29: 0
+  }));
+
+  context.syncByTruckData();
+
+  const kSheet = wms.getSheetByName('PurchaseLog_Khera Kalan');
+  assert.equal(kSheet.getLastRow(), 2);
+  const kHeaders = kSheet.data[0];
+  const row = kSheet.data[1];
+  assert.equal(row[kHeaders.indexOf('Warehouse')], 'Khera Kalan');
+  assert.equal(row[kHeaders.indexOf('Product')], 'BILT WHITE COPIER A4 70 GSM');
+  assert.equal(row[kHeaders.indexOf('Qty')], 1260); // 2746.8 / 2.18 = 1260
+  assert.equal(row[kHeaders.indexOf('Price')], 137.34); // 63 * 2.18
+  assert.equal(row[kHeaders.indexOf('Amount')], 173048.4);
+});
+

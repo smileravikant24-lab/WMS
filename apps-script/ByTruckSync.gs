@@ -137,6 +137,85 @@ function syncByTruckPurchases_() {
   const sourceRows = source.getDataRange().getValues();
   const purchases = buildByTruckPurchases_(sourceRows, weights, millMap);
   upsertByTruckRows_(target, purchases, 'purchase');
+  try {
+    syncKheraPurchasesFromOrders_(sourceRows, weights, millMap, books.wms);
+  } catch (e) {
+    Logger.log('syncKheraPurchasesFromOrders notice: ' + e.message);
+  }
+}
+
+function syncKheraPurchasesFromOrders_(sourceRows, weights, millMap, wmsSpreadsheet) {
+  const kheraPurchaseSheet = wmsSpreadsheet ? wmsSpreadsheet.getSheetByName('PurchaseLog_Khera Kalan') : null;
+  if (!kheraPurchaseSheet || kheraPurchaseSheet.getLastRow() < 1) return 0;
+
+  const startRows = getByTruckStartRows_();
+  const start = startRows.purchaseStartRow - 1;
+  const minDate = getByTruckMinDate_();
+  const columns = BY_TRUCK_SYNC_CONFIG.purchaseSourceColumns;
+
+  const kData = kheraPurchaseSheet.getDataRange().getValues();
+  const kHeaders = kData[0].map(function (h) { return String(h || '').trim().toLowerCase(); });
+  const dateCol = kHeaders.indexOf('date');
+  const prodCol = kHeaders.indexOf('product');
+  const qtyCol = kHeaders.indexOf('qty');
+
+  const existingKeys = new Set();
+  for (let r = 1; r < kData.length; r++) {
+    const rawD = kData[r][dateCol];
+    const parsedD = parseIndianInvoiceDate_(rawD);
+    const dStr = parsedD ? parsedD.toISOString().substring(0, 10) : '';
+    const p = normalizeText_(kData[r][prodCol]);
+    const q = toNumber_(kData[r][qtyCol]);
+    if (p && q > 0) {
+      existingKeys.add(`${dStr}|${p}|${q}`);
+    }
+  }
+
+  const rowsToAppend = [];
+  for (let i = start; i < sourceRows.length; i++) {
+    const row = sourceRows[i];
+    const po = cleanText_(row[columns.po]);
+    const product = normalizeProductDisplayName_(cleanText_(row[columns.product]));
+    const qtyKg = toNumber_(row[columns.qtyKg]);
+    const invoiceDate = parseIndianInvoiceDate_(row[columns.date]);
+    const st = normalizeText_(row[columns.status]);
+
+    // Transfer Status: 'yes' goes to By Truck.
+    // 'no' (or empty/other) means goods were received at Khera Kalan warehouse!
+    if (st === 'yes') continue;
+    if (!invoiceDate || invoiceDate < minDate || !po || !product || qtyKg <= 0) continue;
+
+    const weight = getProductWeight_(weights, product);
+    const qtyReam = Math.round(qtyKg / weight);
+    if (qtyReam <= 0) continue;
+
+    const isoDay = invoiceDate.toISOString().substring(0, 10);
+    const checkKey = `${isoDay}|${normalizeText_(product)}|${qtyReam}`;
+    if (existingKeys.has(checkKey)) continue;
+
+    const ratePerKg = toNumber_(row[columns.ratePerKg]);
+    const pricePerReam = roundMoney_(ratePerKg * weight);
+    const amount = roundMoney_(qtyReam * pricePerReam);
+    const mill = getMillForProduct_(product, millMap);
+
+    const day = String(invoiceDate.getDate()).padStart(2, '0');
+    const month = String(invoiceDate.getMonth() + 1).padStart(2, '0');
+    const year = invoiceDate.getFullYear();
+    const dFormatted = `${day}/${month}/${year}`;
+
+    // PurchaseLog_Khera Kalan columns:
+    // Date, Mill, Product, Warehouse, Unit Type, Qty, Price, Amount, Bill Type, Qty (KG)
+    rowsToAppend.push([
+      dFormatted, mill, product, 'Khera Kalan', 'Ream', qtyReam, pricePerReam, amount, 'GST', qtyKg
+    ]);
+    existingKeys.add(checkKey);
+  }
+
+  if (rowsToAppend.length > 0) {
+    const startRow = kheraPurchaseSheet.getLastRow() + 1;
+    kheraPurchaseSheet.getRange(startRow, 1, rowsToAppend.length, rowsToAppend[0].length).setValues(rowsToAppend);
+  }
+  return rowsToAppend.length;
 }
 
 function syncByTruckSales_() {
