@@ -678,3 +678,53 @@ test('cleanPreOctoberByTruckData removes pre-October rows and cleans NR Copier n
   assert.equal(mSheet.data[1][3], 0);
 });
 
+test('syncs multiple inwards on the same date (e.g. 04/11 1260 reams & 5260 reams) and cleanByTruckDuplicates works', () => {
+  const { context, source, wms } = createHarness();
+  const orders = source.getSheetByName('Orders (Readable)');
+  const workflow = source.getSheetByName('Workflow');
+  const weights = wms.getSheetByName('ProductWeights');
+  weights.data.push(['BILT WHITE COPIER A4 70 GSM', 2.18]);
+  weights.data.push(['BILT WHITE COPIER A4 75 GSM', 2.34]);
+
+  // Two purchases on 04/11/2026: 70 GSM (1260 reams) and 75 GSM (5260 reams)
+  // 1260 reams * 2.18 kg = 2746.8 kg
+  // 5260 reams * 2.34 kg = 12308.4 kg
+  appendSource(orders, paddedRow(30, {
+    0: 'PO-BILT-1', 3: 'BILT WHITE COPIER A4 70 GSM', 6: 64, 7: 2746.8, 22: '04/11/2026', 25: 'yes', 28: 0, 29: 0
+  }));
+  appendSource(orders, paddedRow(30, {
+    0: 'PO-BILT-2', 3: 'BILT WHITE COPIER A4 75 GSM', 6: 64, 7: 12308.4, 22: '04/11/2026', 25: 'yes', 28: 0, 29: 0
+  }));
+
+  // Add a sale
+  appendSource(workflow, sourceSale('PO-BILT-1', 'B-101', 100, 3, '05/11/2026'));
+
+  context.syncByTruckData();
+
+  const pSheet = wms.getSheetByName('PurchaseLog_By Truck');
+  const sSheet = wms.getSheetByName('SalesLog_By Truck');
+
+  // Both inwards MUST be synced (2 records + 1 header = 3 rows)
+  assert.equal(pSheet.getLastRow(), 3);
+  const pHeaders = pSheet.data[0];
+  const pQuantities = [pSheet.data[1][pHeaders.indexOf('Qty')], pSheet.data[2][pHeaders.indexOf('Qty')]];
+  assert.ok(pQuantities.includes(1260));
+  assert.ok(pQuantities.includes(5260));
+
+  // Add duplicate sale manually to simulate shifted row duplicate
+  const sHeaders = sSheet.data[0];
+  sSheet.data.push(paddedRow(sHeaders.length, {
+    [sHeaders.indexOf('Bill No')]: 'B-101',
+    [sHeaders.indexOf('Product')]: 'A4',
+    [sHeaders.indexOf('Qty')]: 100,
+    [sHeaders.indexOf('Warehouse')]: 'By Truck'
+  }));
+  assert.equal(sSheet.getLastRow(), 3);
+
+  // cleanByTruckDuplicates should delete the duplicate
+  const res = context.cleanByTruckDuplicates();
+  assert.equal(res.status, 'success');
+  assert.equal(res.sDeleted, 1);
+  assert.equal(sSheet.getLastRow(), 2);
+});
+

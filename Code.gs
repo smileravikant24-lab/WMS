@@ -189,6 +189,8 @@ function onOpen() {
       .addSeparator()
       .addItem('🧹 Clean Khera Kalan Duplicates (Rows 263 & 2134-2137)', 'cleanupAllKheraKalanDuplicates')
       .addItem('🧹 Clean Pre-October By Truck Stock (-2000 Fix)', 'cleanPreOctoberByTruckData')
+      .addItem('🧹 Clean By Truck Duplicates (Sales & Purchase)', 'cleanByTruckDuplicates')
+      .addItem('🚚 Sync By Truck Now (Fetch 04/11 Inwards)', 'syncByTruckData')
       .addSeparator()
       .addItem('🔄 Rebuild All Warehouses (MasterStock)', 'rebuildAllMaster')
       .addSeparator()

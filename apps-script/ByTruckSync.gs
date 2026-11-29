@@ -29,8 +29,8 @@ const BY_TRUCK_SYNC_CONFIG = {
   salesSourceSheet: 'Workflow',
   salesTargetSheet: 'SalesLog_By Truck',
   productWeightsSheet: 'ProductWeights',
-  purchaseStartRow: 273,
-  salesStartRow: 171,
+  purchaseStartRow: 2,
+  salesStartRow: 2,
   minSyncDate: '2026-10-01',
   sourceKeyHeader: '__WMS_SOURCE_KEY',
   purchaseSourceColumns: {
@@ -531,9 +531,12 @@ function getByTruckStartRows_() {
     : null;
   const pProp = props ? Number(props.getProperty('BY_TRUCK_PURCHASE_START_ROW')) : 0;
   const sProp = props ? Number(props.getProperty('BY_TRUCK_SALES_START_ROW')) : 0;
+  // If property was set to the old high default (273 or 171), reset to 2 so all October/November rows are synced
+  const pRow = (pProp > 0 && pProp !== 273) ? pProp : BY_TRUCK_SYNC_CONFIG.purchaseStartRow;
+  const sRow = (sProp > 0 && sProp !== 171) ? sProp : BY_TRUCK_SYNC_CONFIG.salesStartRow;
   return {
-    purchaseStartRow: pProp > 0 ? pProp : BY_TRUCK_SYNC_CONFIG.purchaseStartRow,
-    salesStartRow: sProp > 0 ? sProp : BY_TRUCK_SYNC_CONFIG.salesStartRow
+    purchaseStartRow: pRow,
+    salesStartRow: sRow
   };
 }
 
@@ -693,6 +696,29 @@ function cleanPreOctoberByTruckData() {
     SpreadsheetApp.getUi().alert('Clean Pre-October By Truck Stock', msg, SpreadsheetApp.getUi().ButtonSet.OK);
   } catch (e) {}
   return { status: 'success', sDeleted, pDeleted, details: deletedSummary, message: msg };
+}
+
+function cleanByTruckDuplicates() {
+  const books = getByTruckSpreadsheets_();
+  const pSheet = books.wms.getSheetByName(BY_TRUCK_SYNC_CONFIG.purchaseTargetSheet);
+  const sSheet = books.wms.getSheetByName(BY_TRUCK_SYNC_CONFIG.salesTargetSheet);
+  
+  const pDeleted = dedupeByTruckSheet_(pSheet, 'purchase');
+  const sDeleted = dedupeByTruckSheet_(sSheet, 'sales');
+
+  if (typeof rebuildByTruckOnly === 'function') {
+    try { rebuildByTruckOnly(); } catch (e) {}
+  }
+
+  const msg = `✅ By Truck Duplicates Clean Complete!\n\n` +
+              `• PurchaseLog_By Truck deleted: ${pDeleted} duplicate rows\n` +
+              `• SalesLog_By Truck deleted: ${sDeleted} duplicate rows\n\n` +
+              `MasterStock By Truck successfully recalculate ho gaya hai!`;
+  Logger.log(msg);
+  try {
+    SpreadsheetApp.getUi().alert('By Truck Duplicates Cleaned', msg, SpreadsheetApp.getUi().ButtonSet.OK);
+  } catch (e) {}
+  return { status: 'success', pDeleted, sDeleted, message: msg };
 }
 
 function freezeByTruckSyncToNewRowsOnly() {
@@ -1046,11 +1072,21 @@ function upsertByTruckRows_(sheet, records, kind) {
   existingRows.forEach(function (row, index) {
     const sourceKey = cleanText_(row[keyColumn]);
     if (sourceKey) exactRows[sourceKey] = index + 2;
-    else {
-      const naturalKey = getNaturalTargetKey_(row, columns, kind);
-      if (naturalKey) {
-        if (!naturalRows[naturalKey]) naturalRows[naturalKey] = [];
-        naturalRows[naturalKey].push(index + 2);
+
+    // Always index the natural key for EVERY row, so that if source row numbers shift,
+    // we match the existing row instead of inserting a duplicate!
+    const naturalKey = getNaturalTargetKey_(row, columns, kind);
+    if (naturalKey) {
+      if (!naturalRows[naturalKey]) naturalRows[naturalKey] = [];
+      naturalRows[naturalKey].push(index + 2);
+    }
+    if (kind === 'sales') {
+      const billNo = columns.billNo >= 0 ? cleanText_(row[columns.billNo]) : '';
+      const prod = columns.product >= 0 ? normalizeProductDisplayName_(cleanText_(row[columns.product])) : '';
+      if (billNo && prod) {
+        const billKey = normalizeKey_(['bill', billNo, prod]);
+        if (!naturalRows[billKey]) naturalRows[billKey] = [];
+        naturalRows[billKey].push(index + 2);
       }
     }
   });
