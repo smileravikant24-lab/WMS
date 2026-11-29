@@ -1166,6 +1166,7 @@ function activateAllWMSTriggers() {
     'autoSyncPurchaseLogByTruck': true,
     'autoSyncSalesAndKheraKalan': true,
     'syncKheraKalanSales': true,
+    'syncKheraSalesV2': true,
     'autoSyncPurchaseLogKheraKalan': true,
     'checkAndSyncNewRows': true,
     'autoUpdateMaster': true

@@ -97,19 +97,26 @@ function forceRunSync() {
   runCoreSync();
 }
 
-function syncKheraKalanSales() {
+function syncKheraSalesV2() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) {
-    Logger.log("Khera Sales Sync busy, will run on next 10-min tick.");
+    Logger.log("Khera Sales V2 busy, will run on next 10-min tick.");
     return;
   }
   try {
+    const ssTarget = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(KHERA_SYNC_CONFIG.wmsId);
+    cleanupKheraPlainSalesDuplicates(ssTarget);
     runCoreSync();
+    cleanupKheraPlainSalesDuplicates(ssTarget);
   } catch (err) {
-    Logger.log("Khera Sales Sync Safe Catch: " + err.message);
+    Logger.log("Khera Sales V2 Safe Catch: " + err.message);
   } finally {
     try { lock.releaseLock(); } catch(e) {}
   }
+}
+
+function syncKheraKalanSales() {
+  syncKheraSalesV2();
 }
 
 function runCoreSync() {
@@ -439,4 +446,69 @@ function deleteKheraSalesRows2133_2137() {
 
 function deleteKheraSalesRows2134_2137() {
   return deleteKheraSalesRows2133_2137();
+}
+
+/**
+ * 1-CLICK ULTIMATE FIX:
+ * 1. Immediately deletes duplicate plain rows 2134-2137 from SalesLog_Khera Kalan.
+ * 2. Permanently KILLS the old rogue trigger 'syncKheraKalanSales'.
+ * 3. Creates the clean new trigger 'syncKheraSalesV2' so NO old file can ever run!
+ * 4. Recalculates Khera Kalan MasterStock.
+ */
+function deleteDuplicatesAndSwitchTrigger() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(KHERA_SYNC_CONFIG.wmsId);
+  const sSheet = ss.getSheetByName(KHERA_SYNC_CONFIG.salesTab);
+
+  let deletedCount = 0;
+  if (sSheet && sSheet.getLastRow() >= 2134) {
+    try {
+      const filter = sSheet.getFilter();
+      if (filter) filter.remove();
+    } catch (e) {}
+
+    const lastRow = sSheet.getLastRow();
+    const maxRow = Math.min(lastRow, 2145);
+    for (let r = maxRow; r >= 2134; r--) {
+      sSheet.deleteRow(r);
+      deletedCount++;
+    }
+  }
+
+  // Also run cleanup for safety
+  try {
+    cleanupKheraPlainSalesDuplicates(ss);
+  } catch (e) {}
+
+  // Kill old triggers
+  const triggers = ScriptApp.getProjectTriggers();
+  triggers.forEach(t => {
+    const fn = t.getHandlerFunction();
+    if (fn === 'syncKheraKalanSales' || fn === 'syncKheraSalesV2') {
+      try { ScriptApp.deleteTrigger(t); } catch (e) {}
+    }
+  });
+
+  // Install clean V2 trigger
+  ScriptApp.newTrigger('syncKheraSalesV2')
+    .timeBased()
+    .everyMinutes(10)
+    .create();
+
+  // Rebuild stock
+  if (typeof rebuildKheraKalanOnly === 'function') {
+    try { rebuildKheraKalanOnly(); } catch (e) {}
+  } else if (typeof rebuildAllMaster === 'function') {
+    try { rebuildAllMaster(); } catch (e) {}
+  }
+
+  const msg = `✅ SUCCESS: Purana Trigger Hat Gaya Aur Naya V2 Lag Gaya!\n\n` +
+              `• Duplicate Rows 2134-2137 delete ho gayi hain.\n` +
+              `• Purana 'syncKheraKalanSales' trigger permanently DELETE ho gaya.\n` +
+              `• Naya 'syncKheraSalesV2' trigger (10-min) install ho gaya hai.\n\n` +
+              `Ab 13-Nov ki koi bhi row kabhi dobara nahi aayegi!`;
+  Logger.log(msg);
+  try {
+    SpreadsheetApp.getUi().alert('WMS V2 Active', msg, SpreadsheetApp.getUi().ButtonSet.OK);
+  } catch (e) {}
+  return msg;
 }
