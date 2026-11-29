@@ -361,8 +361,8 @@ test('existing trigger setup installs the dynamic sync and keeps unrelated trigg
 
   const handlers = triggers.map(trigger => trigger.getHandlerFunction());
   assert.ok(handlers.includes('syncByTruckData'));
-  assert.ok(handlers.includes('syncKheraKalanSales'));
-  assert.ok(handlers.includes('autoSyncPurchaseLogKheraKalan'));
+  assert.ok(!handlers.includes('syncKheraKalanSales'));
+  assert.ok(!handlers.includes('autoSyncPurchaseLogKheraKalan'));
   assert.ok(handlers.includes('unrelatedDailyReport'));
   assert.ok(!handlers.includes('autoSyncPurchaseLogByTruck'));
   assert.ok(!handlers.includes('autoSyncSalesAndKheraKalan'));

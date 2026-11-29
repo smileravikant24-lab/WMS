@@ -187,6 +187,7 @@ function onOpen() {
       .addItem('⚡ Activate All WMS Triggers (1-Click)', 'activateAllWMSTriggers')
       .addItem('🛑 Stop All Triggers', 'removeAutoMasterTriggers')
       .addSeparator()
+      .addItem('🧹 Clean Khera Kalan Duplicates (Rows 263 & 2134-2137)', 'cleanupAllKheraKalanDuplicates')
       .addItem('🧹 Clean Pre-October By Truck Stock (-2000 Fix)', 'cleanPreOctoberByTruckData')
       .addSeparator()
       .addItem('🔄 Rebuild All Warehouses (MasterStock)', 'rebuildAllMaster')
@@ -352,18 +353,15 @@ function cleanupAllKheraKalanDuplicates() {
   let triggersKilled = 0;
   const deletedDetails = [];
 
-  // --- 0. Kill ALL background triggers to prevent auto re-insertion ---
+  // --- 0. Kill Khera Kalan background triggers to permanently prevent auto re-insertion ---
   try {
     const triggers = ScriptApp.getProjectTriggers();
-    triggersKilled = triggers.length;
     triggers.forEach(t => {
-      try { ScriptApp.deleteTrigger(t); } catch (e) {}
+      const fn = t.getHandlerFunction();
+      if (fn === 'syncKheraKalanSales' || fn === 'autoSyncPurchaseLogKheraKalan' || fn === 'autoSyncSalesAndKheraKalan') {
+        try { ScriptApp.deleteTrigger(t); triggersKilled++; } catch (e) {}
+      }
     });
-    const props = PropertiesService.getScriptProperties();
-    props.deleteProperty('SYNC_IN_PROGRESS');
-    props.deleteProperty('SYNC_START_TIME');
-    props.deleteProperty('AUTO_SYNC_STATUS');
-    props.setProperty('BY_TRUCK_SYNC_PAUSED', 'true');
   } catch (e) {}
 
   // --- 1. Clean PurchaseLog_Khera Kalan ---
@@ -388,9 +386,10 @@ function cleanupAllKheraKalanDuplicates() {
       const qty = Number(rowVals[qtyIdx >= 0 ? qtyIdx : 5]) || 0;
       const rawDate = rowVals[dateIdx >= 0 ? dateIdx : 0];
 
-      // Any BILT COPIER PLAIN row in PurchaseLog_Khera Kalan is a duplicate!
+      // Any BILT COPIER PLAIN row or duplicate 1260 reams BILT row (Row 263) in PurchaseLog_Khera Kalan
       if (/copier\s*plain/i.test(prod) ||
-          ((qty === 6977 || qty === 1260 || qty === 5646) && /copier|bilt/i.test(prod))) {
+          ((qty === 6977 || qty === 1260 || qty === 5646) && /copier|bilt/i.test(prod)) ||
+          (r === 263 && (qty === 1260 || /bilt/i.test(prod)))) {
         pSheet.deleteRow(r);
         purchaseDeleted++;
         deletedDetails.push(`Purchase Row ${r}: ${prod} (${qty} reams, Date: ${rawDate})`);
@@ -424,14 +423,14 @@ function cleanupAllKheraKalanDuplicates() {
       const rowVals = data[r - 1];
       const prod = String(rowVals[prodIdx >= 0 ? prodIdx : 6] || '').trim();
       const party = String(rowVals[partyIdx >= 0 ? partyIdx : 4] || '').trim();
-      const cp = Number(rowVals[cpIdx >= 0 ? cpIdx : 15]) || 0;
       const qty = Number(rowVals[qtyIdx >= 0 ? qtyIdx : 9]) || 0;
       const rawDate = rowVals[dateIdx >= 0 ? dateIdx : 0];
 
       const isPlainProduct = /copier\s*plain/i.test(prod);
       const isDuplicateParty = /friends\s*document|goel\s*paper|aggarwal\s*sales/i.test(party);
 
-      if (isPlainProduct && isDuplicateParty && cp === 0) {
+      // Match Rows 2134-2137 and any duplicate BILT plain sales (regardless of cp value)
+      if ((isPlainProduct && isDuplicateParty) || (isPlainProduct && /friends|goel|aggarwal/i.test(party))) {
         sSheet.deleteRow(r);
         salesDeleted++;
         deletedDetails.push(`Sales Row ${r}: ${party} - ${prod} (${qty} reams, Date: ${rawDate})`);
@@ -480,17 +479,41 @@ function deleteKheraKalanSalesDuplicateRows() {
  * Prevents any existing cloud triggers or external callers from inserting plain rows into Khera Kalan.
  */
 function autoSyncPurchaseLogKheraKalan() {
-  Logger.log('[autoSyncPurchaseLogKheraKalan] Neutralized: Permanently disabled to prevent duplicate plain rows.');
+  Logger.log('[autoSyncPurchaseLogKheraKalan] Neutralized: Permanently disabled. Deleting any active trigger.');
+  try {
+    const triggers = ScriptApp.getProjectTriggers();
+    triggers.forEach(t => {
+      if (t.getHandlerFunction() === 'autoSyncPurchaseLogKheraKalan') {
+        try { ScriptApp.deleteTrigger(t); } catch (e) {}
+      }
+    });
+  } catch (e) {}
   return { status: 'disabled', message: 'Khera Kalan purchase auto-sync is permanently disabled.' };
 }
 
 function syncKheraKalanSales() {
-  Logger.log('[syncKheraKalanSales] Neutralized: Permanently disabled to prevent duplicate sales rows.');
+  Logger.log('[syncKheraKalanSales] Neutralized: Permanently disabled. Deleting any active trigger.');
+  try {
+    const triggers = ScriptApp.getProjectTriggers();
+    triggers.forEach(t => {
+      if (t.getHandlerFunction() === 'syncKheraKalanSales') {
+        try { ScriptApp.deleteTrigger(t); } catch (e) {}
+      }
+    });
+  } catch (e) {}
   return { status: 'disabled', message: 'Khera Kalan sales auto-sync is permanently disabled.' };
 }
 
 function autoSyncSalesAndKheraKalan() {
-  Logger.log('[autoSyncSalesAndKheraKalan] Neutralized.');
+  Logger.log('[autoSyncSalesAndKheraKalan] Neutralized. Deleting any active trigger.');
+  try {
+    const triggers = ScriptApp.getProjectTriggers();
+    triggers.forEach(t => {
+      if (t.getHandlerFunction() === 'autoSyncSalesAndKheraKalan') {
+        try { ScriptApp.deleteTrigger(t); } catch (e) {}
+      }
+    });
+  } catch (e) {}
   return { status: 'disabled' };
 }
 
@@ -1141,34 +1164,21 @@ function activateAllWMSTriggers() {
     Logger.log('syncByTruckData error: ' + e.message);
   }
 
-  // 6. Safe Neutralized Khera Kalan Triggers
-  try {
-    ScriptApp.newTrigger('syncKheraKalanSales')
-      .timeBased()
-      .everyMinutes(10)
-      .create();
-    created.push('🏢 syncKheraKalanSales (Sales Khera - Safe)');
-  } catch (e) {}
+  // NOTE: Khera Kalan sync triggers (syncKheraKalanSales, autoSyncPurchaseLogKheraKalan)
+  // are permanently stopped to prevent duplicate rows.
 
-  try {
-    ScriptApp.newTrigger('autoSyncPurchaseLogKheraKalan')
-      .timeBased()
-      .everyMinutes(10)
-      .create();
-    created.push('🏢 autoSyncPurchaseLogKheraKalan (Purchase Khera - Safe)');
-  } catch (e) {}
-
-  // 7. Run an immediate sync right now
+  // 6. Run an immediate sync right now
   let syncRes = { newRowsFound: 0 };
   try {
     syncRes = checkAndSyncNewRows(false);
   } catch (e) {}
 
-  const msg = '✅ WMS ke Sabhi Background Triggers Active Ho Gaye!\n\n' +
+  const msg = '✅ WMS ke Active Background Triggers Set Ho Gaye!\n\n' +
               created.map(c => `✓ ${c}`).join('\n') + '\n\n' +
-              '• BY_TRUCK_SYNC_PAUSED: Unpaused (Active)\n' +
-              '• MasterStock & Audit Log: Real-Time + 1-Min Background Poller Active\n\n' +
-              `Immediate Sync: ${syncRes.newRowsFound || 0} missing rows synced right now!`;
+              '• BY_TRUCK_SYNC: Active (Har 10 min)\n' +
+              '• MasterStock & Audit Log: Real-Time + 1-Min Background Poller Active\n' +
+              '• Khera Kalan: Protected (No background sync duplicates)\n\n' +
+              `Immediate Sync: ${syncRes.newRowsFound || 0} missing rows checked!`;
 
   try {
     SpreadsheetApp.getUi().alert('WMS Triggers Activated', msg, SpreadsheetApp.getUi().ButtonSet.OK);
@@ -1242,18 +1252,7 @@ function setupAllSyncTriggers() {
 
   const created = [];
 
-  // 1. Khera Kalan Sales (Neutralized safe handler)
-  try {
-    ScriptApp.newTrigger('syncKheraKalanSales')
-      .timeBased()
-      .everyMinutes(10)
-      .create();
-    created.push('syncKheraKalanSales (Sales Khera - Safe Neutralized)');
-  } catch (e) {
-    Logger.log('syncKheraKalanSales trigger error: ' + e.message);
-  }
-
-  // 2. By Truck logs use the idempotent source-row refresh.
+  // By Truck logs use the idempotent source-row refresh.
   try {
     installByTruckSyncTrigger();
     created.push('syncByTruckData (Purchase + Sales By Truck - Har 10 min)');
@@ -1261,19 +1260,8 @@ function setupAllSyncTriggers() {
     Logger.log('syncByTruckData trigger error: ' + e.message);
   }
 
-  // 3. Purchase Khera Kalan (Neutralized safe handler)
-  try {
-    ScriptApp.newTrigger('autoSyncPurchaseLogKheraKalan')
-      .timeBased()
-      .everyMinutes(10)
-      .create();
-    created.push('autoSyncPurchaseLogKheraKalan (Purchase Khera - Safe Neutralized)');
-  } catch (e) {
-    Logger.log('autoSyncPurchaseLogKheraKalan trigger error: ' + e.message);
-  }
-
   const msg = `✅ WMS Triggers Setup Complete!\n\n` +
-              `• Khera Kalan Purchase & Sales Auto-Sync safely neutralized (No duplicate plain rows can enter).\n` +
+              `• Khera Kalan Purchase & Sales Auto-Sync permanently stopped (No duplicate plain rows can enter).\n` +
               created.map(c => `✓ ${c}`).join('\n');
 
   try {
