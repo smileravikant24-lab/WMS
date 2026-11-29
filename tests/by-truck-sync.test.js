@@ -678,7 +678,7 @@ test('cleanPreOctoberByTruckData removes pre-October rows and cleans NR Copier n
   assert.equal(mSheet.data[1][3], 0);
 });
 
-test('syncs multiple inwards on the same date (e.g. 04/11 1260 reams & 5260 reams) and cleanByTruckDuplicates works', () => {
+test('handles Transfer Status: "no" goes to Khera Kalan (skipped by By Truck), "yes" goes to By Truck', () => {
   const { context, source, wms } = createHarness();
   const orders = source.getSheetByName('Orders (Readable)');
   const workflow = source.getSheetByName('Workflow');
@@ -686,31 +686,29 @@ test('syncs multiple inwards on the same date (e.g. 04/11 1260 reams & 5260 ream
   weights.data.push(['BILT WHITE COPIER A4 70 GSM', 2.18]);
   weights.data.push(['BILT WHITE COPIER A4 75 GSM', 2.34]);
 
-  // Two purchases on 04/11/2026: 70 GSM (1260 reams) and 75 GSM (5260 reams)
-  // Tested with timestamp '04/11/2026 13:51' and status 'done' (as in Master Data screenshot row 287/288)
-  // 1260 reams * 2.18 kg = 2746.8 kg
-  // 5260 reams * 2.34 kg = 12308.4 kg
+  // Two purchases on 04/11/2026:
+  // 1. Row 287: PO-BILT-1, 70 GSM (1260 reams), Transfer Status = 'no' -> Goes to Khera Kalan warehouse! (Skipped by By Truck)
+  // 2. Row 288: PO-BILT-2, 75 GSM (5260 reams), Transfer Status = 'yes' -> Goes to By Truck!
   appendSource(orders, paddedRow(30, {
-    0: 'PO-BILT-1', 3: 'BILT WHITE COPIER A4 70 GSM', 6: 64, 7: 2746.8, 22: '04/11/2026 13:51', 25: 'done', 28: 0, 29: 0
+    0: 'PO-BILT-1', 3: 'BILT WHITE COPIER A4 70 GSM', 6: 64, 7: 2746.8, 22: '04/11/2026 13:51', 25: 'no', 28: 0, 29: 0
   }));
   appendSource(orders, paddedRow(30, {
     0: 'PO-BILT-2', 3: 'BILT WHITE COPIER A4 75 GSM', 6: 64, 7: 12308.4, 22: '04/11/2026 13:51', 25: 'yes', 28: 0, 29: 0
   }));
 
   // Add a sale
-  appendSource(workflow, sourceSale('PO-BILT-1', 'B-101', 100, 3, '05/11/2026'));
+  appendSource(workflow, sourceSale('PO-BILT-2', 'B-101', 100, 3, '05/11/2026'));
 
   context.syncByTruckData();
 
   const pSheet = wms.getSheetByName('PurchaseLog_By Truck');
   const sSheet = wms.getSheetByName('SalesLog_By Truck');
 
-  // Both inwards MUST be synced (2 records + 1 header = 3 rows)
-  assert.equal(pSheet.getLastRow(), 3);
+  // Only the 'yes' transfer status inward (5260 reams) should be in By Truck! (1 record + 1 header = 2 rows)
+  assert.equal(pSheet.getLastRow(), 2);
   const pHeaders = pSheet.data[0];
-  const pQuantities = [pSheet.data[1][pHeaders.indexOf('Qty')], pSheet.data[2][pHeaders.indexOf('Qty')]];
-  assert.ok(pQuantities.includes(1260));
-  assert.ok(pQuantities.includes(5260));
+  assert.equal(pSheet.data[1][pHeaders.indexOf('Qty')], 5260);
+  assert.equal(pSheet.data[1][pHeaders.indexOf('PO No')], 'PO-BILT-2');
 
   // Add duplicate sale manually to simulate shifted row duplicate
   const sHeaders = sSheet.data[0];

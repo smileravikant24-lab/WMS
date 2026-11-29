@@ -388,10 +388,8 @@ function cleanupAllKheraKalanDuplicates() {
       const qty = Number(rowVals[qtyIdx >= 0 ? qtyIdx : 5]) || 0;
       const rawDate = rowVals[dateIdx >= 0 ? dateIdx : 0];
 
-      // Any BILT COPIER PLAIN row or duplicate 1260 reams BILT row (Row 263) in PurchaseLog_Khera Kalan
-      if (/copier\s*plain/i.test(prod) ||
-          ((qty === 6977 || qty === 1260 || qty === 5646) && /copier|bilt/i.test(prod)) ||
-          (r === 263 && (qty === 1260 || /bilt/i.test(prod)))) {
+      // Clean only stale 'PLAIN' copier rows in PurchaseLog_Khera Kalan (preserve real White Copier inwards like 1260 reams)
+      if (/copier\s*plain/i.test(prod) && !/white\s*copier/i.test(prod)) {
         pSheet.deleteRow(r);
         purchaseDeleted++;
         deletedDetails.push(`Purchase Row ${r}: ${prod} (${qty} reams, Date: ${rawDate})`);

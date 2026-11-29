@@ -29,8 +29,8 @@ const BY_TRUCK_SYNC_CONFIG = {
   salesSourceSheet: 'Workflow',
   salesTargetSheet: 'SalesLog_By Truck',
   productWeightsSheet: 'ProductWeights',
-  purchaseStartRow: 2,
-  salesStartRow: 2,
+  purchaseStartRow: 273,
+  salesStartRow: 171,
   minSyncDate: '2026-10-01',
   sourceKeyHeader: '__WMS_SOURCE_KEY',
   purchaseSourceColumns: {
@@ -531,12 +531,9 @@ function getByTruckStartRows_() {
     : null;
   const pProp = props ? Number(props.getProperty('BY_TRUCK_PURCHASE_START_ROW')) : 0;
   const sProp = props ? Number(props.getProperty('BY_TRUCK_SALES_START_ROW')) : 0;
-  // If property was set to the old high default (273 or 171), reset to 2 so all October/November rows are synced
-  const pRow = (pProp > 0 && pProp !== 273) ? pProp : BY_TRUCK_SYNC_CONFIG.purchaseStartRow;
-  const sRow = (sProp > 0 && sProp !== 171) ? sProp : BY_TRUCK_SYNC_CONFIG.salesStartRow;
   return {
-    purchaseStartRow: pRow,
-    salesStartRow: sRow
+    purchaseStartRow: pProp > 0 ? pProp : BY_TRUCK_SYNC_CONFIG.purchaseStartRow,
+    salesStartRow: sProp > 0 ? sProp : BY_TRUCK_SYNC_CONFIG.salesStartRow
   };
 }
 
@@ -812,8 +809,10 @@ function buildByTruckPurchases_(sourceRows, weights, millMap) {
     const qtyKg = toNumber_(row[columns.qtyKg]);
     const invoiceDate = parseIndianInvoiceDate_(row[columns.date]);
     const st = normalizeText_(row[columns.status]);
+    // Transfer Status MUST be 'yes' for By Truck!
+    // If Transfer Status is 'no', goods went to Khera Kalan warehouse, so skip here.
     if (
-      (st !== 'yes' && st !== 'done') ||
+      st !== 'yes' ||
       !invoiceDate ||
       invoiceDate < minDate ||
       !po ||
