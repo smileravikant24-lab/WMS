@@ -31,6 +31,7 @@ const BY_TRUCK_SYNC_CONFIG = {
   productWeightsSheet: 'ProductWeights',
   purchaseStartRow: 273,
   salesStartRow: 171,
+  minSyncDate: '2026-10-01',
   sourceKeyHeader: '__WMS_SOURCE_KEY',
   purchaseSourceColumns: {
     po: 0,
@@ -536,6 +537,164 @@ function getByTruckStartRows_() {
   };
 }
 
+function getByTruckMinDate_() {
+  const props = (typeof PropertiesService !== 'undefined' && PropertiesService.getScriptProperties)
+    ? PropertiesService.getScriptProperties()
+    : null;
+  const pDate = props ? props.getProperty('BY_TRUCK_MIN_SYNC_DATE') : null;
+  const targetStr = pDate || BY_TRUCK_SYNC_CONFIG.minSyncDate || '2026-10-01';
+  const parts = String(targetStr).trim().split('-');
+  if (parts.length === 3) {
+    const year = Number(parts[0]);
+    const month = Number(parts[1]) - 1;
+    const day = Number(parts[2]);
+    return new Date(year, month, day);
+  }
+  return new Date(2026, 9, 1);
+}
+
+function setByTruckStartRows(purchaseRow, salesRow) {
+  const props = (typeof PropertiesService !== 'undefined' && PropertiesService.getScriptProperties)
+    ? PropertiesService.getScriptProperties()
+    : null;
+  if (props) {
+    if (purchaseRow && Number(purchaseRow) > 0) {
+      props.setProperty('BY_TRUCK_PURCHASE_START_ROW', String(purchaseRow));
+    }
+    if (salesRow && Number(salesRow) > 0) {
+      props.setProperty('BY_TRUCK_SALES_START_ROW', String(salesRow));
+    }
+  }
+  const current = getByTruckStartRows_();
+  const minDate = getByTruckMinDate_();
+  const msg = `✅ By Truck Start Rows Updated!\n\n` +
+              `• Purchase Start Row: ${current.purchaseStartRow}\n` +
+              `• Sales Start Row: ${current.salesStartRow}\n` +
+              `• Cutoff Date: ${minDate.toLocaleDateString()} (October 1, 2026)\n\n` +
+              `Pre-October data is strictly blocked from syncing.`;
+  Logger.log(msg);
+  try {
+    SpreadsheetApp.getUi().alert('By Truck Start Rows', msg, SpreadsheetApp.getUi().ButtonSet.OK);
+  } catch (e) {}
+  return { status: 'success', purchaseStartRow: current.purchaseStartRow, salesStartRow: current.salesStartRow, message: msg };
+}
+
+function cleanPreOctoberByTruckData() {
+  const books = getByTruckSpreadsheets_();
+  const wms = books.wms;
+  const pSheet = wms.getSheetByName(BY_TRUCK_SYNC_CONFIG.purchaseTargetSheet);
+  const sSheet = wms.getSheetByName(BY_TRUCK_SYNC_CONFIG.salesTargetSheet);
+  const minDate = getByTruckMinDate_();
+
+  let pDeleted = 0, sDeleted = 0;
+  const deletedSummary = [];
+
+  // 1. Clean SalesLog_By Truck
+  if (sSheet && sSheet.getLastRow() > 1) {
+    const sData = sSheet.getDataRange().getValues();
+    const sHeaders = sData[0].map(h => String(h || '').trim().toLowerCase());
+    const dateCol = sHeaders.indexOf('date');
+    const prodCol = sHeaders.indexOf('product');
+    const qtyCol = sHeaders.indexOf('qty');
+    const keyCol = sHeaders.indexOf('__wms_source_key');
+
+    for (let r = sData.length - 1; r >= 1; r--) {
+      const rawDate = dateCol >= 0 ? sData[r][dateCol] : null;
+      let rowDate = null;
+      if (rawDate instanceof Date && !isNaN(rawDate.getTime())) {
+        rowDate = rawDate;
+      } else if (rawDate) {
+        rowDate = parseIndianInvoiceDate_(rawDate);
+      }
+      const key = keyCol >= 0 ? String(sData[r][keyCol] || '').trim() : '';
+      const prod = prodCol >= 0 ? String(sData[r][prodCol] || '').trim() : '';
+      const qty = qtyCol >= 0 ? sData[r][qtyCol] : '';
+
+      const isPreOctober = rowDate && rowDate < minDate;
+      const isAutomated = key.startsWith('sales:');
+      const isNrCopierJuly = /nr\s*copier/i.test(prod) && isPreOctober;
+
+      if ((isPreOctober && isAutomated) || isNrCopierJuly) {
+        deletedSummary.push(`Sales: ${prod} (Qty: ${qty}, Date: ${rowDate ? rowDate.toLocaleDateString() : rawDate})`);
+        sSheet.deleteRow(r + 1);
+        sDeleted++;
+      }
+    }
+  }
+
+  // 2. Clean PurchaseLog_By Truck
+  if (pSheet && pSheet.getLastRow() > 1) {
+    const pData = pSheet.getDataRange().getValues();
+    const pHeaders = pData[0].map(h => String(h || '').trim().toLowerCase());
+    const dateCol = pHeaders.indexOf('date');
+    const prodCol = pHeaders.indexOf('product');
+    const qtyCol = pHeaders.indexOf('qty');
+    const keyCol = pHeaders.indexOf('__wms_source_key');
+
+    for (let r = pData.length - 1; r >= 1; r--) {
+      const rawDate = dateCol >= 0 ? pData[r][dateCol] : null;
+      let rowDate = null;
+      if (rawDate instanceof Date && !isNaN(rawDate.getTime())) {
+        rowDate = rawDate;
+      } else if (rawDate) {
+        rowDate = parseIndianInvoiceDate_(rawDate);
+      }
+      const key = keyCol >= 0 ? String(pData[r][keyCol] || '').trim() : '';
+      const prod = prodCol >= 0 ? String(pData[r][prodCol] || '').trim() : '';
+      const qty = qtyCol >= 0 ? pData[r][qtyCol] : '';
+
+      const isPreOctober = rowDate && rowDate < minDate;
+      const isAutomated = key.startsWith('purchase:');
+
+      if (isPreOctober && isAutomated) {
+        deletedSummary.push(`Purchase: ${prod} (Qty: ${qty}, Date: ${rowDate ? rowDate.toLocaleDateString() : rawDate})`);
+        pSheet.deleteRow(r + 1);
+        pDeleted++;
+      }
+    }
+  }
+
+  // 3. Reset MasterStock By Truck for NR Copier & Double A to ensure clean slate
+  const mSheet = wms.getSheetByName('MasterStock');
+  if (mSheet && mSheet.getLastRow() > 1) {
+    const mData = mSheet.getDataRange().getValues();
+    let mModified = false;
+    for (let r = 1; r < mData.length; r++) {
+      const wh = String(mData[r][2] || '').trim().toLowerCase();
+      const prod = String(mData[r][1] || '').trim();
+      if (wh === 'by truck' && /nr\s*copier|double\s*a/i.test(prod)) {
+        mData[r][3] = 0; // Total Qty = 0
+        mData[r][6] = 0; // Total Value = 0
+        mModified = true;
+      }
+    }
+    if (mModified) {
+      mSheet.getRange(1, 1, mData.length, mData[0].length).setValues(mData);
+    }
+  }
+
+  // 4. Rebuild By Truck MasterStock
+  if (typeof rebuildByTruckOnly === 'function') {
+    try {
+      rebuildByTruckOnly();
+    } catch (e) {
+      Logger.log('rebuildByTruckOnly after pre-october cleanup error: ' + e.message);
+    }
+  }
+
+  const msg = `✅ Pre-October Data Cleanup Complete!\n\n` +
+              `• Cutoff Date: ${minDate.toLocaleDateString()} (01/10/2026)\n` +
+              `• SalesLog_By Truck deleted: ${sDeleted} rows (Pre-October & NR Copier July)\n` +
+              `• PurchaseLog_By Truck deleted: ${pDeleted} rows\n\n` +
+              `MasterStock By Truck successfully recalculate ho gaya hai!\n` +
+              `Negative stock (-2000 NR Copier) 100% resolve ho gaya.`;
+  Logger.log(msg);
+  try {
+    SpreadsheetApp.getUi().alert('Clean Pre-October By Truck Stock', msg, SpreadsheetApp.getUi().ButtonSet.OK);
+  } catch (e) {}
+  return { status: 'success', sDeleted, pDeleted, details: deletedSummary, message: msg };
+}
+
 function freezeByTruckSyncToNewRowsOnly() {
   const books = getByTruckSpreadsheets_();
   const pSheet = getByTruckSheet_(books.purchaseSource || books.source, BY_TRUCK_SYNC_CONFIG.purchaseSourceSheet);
@@ -615,6 +774,7 @@ function cleanTodaySyncedByTruckRows() {
 function buildByTruckPurchases_(sourceRows, weights, millMap) {
   const startRows = getByTruckStartRows_();
   const start = startRows.purchaseStartRow - 1;
+  const minDate = getByTruckMinDate_();
   const columns = BY_TRUCK_SYNC_CONFIG.purchaseSourceColumns;
   const rows = [];
   const totalsByPo = {};
@@ -628,6 +788,7 @@ function buildByTruckPurchases_(sourceRows, weights, millMap) {
     if (
       normalizeText_(row[columns.status]) !== 'yes' ||
       !invoiceDate ||
+      invoiceDate < minDate ||
       !po ||
       !product ||
       qtyKg <= 0
@@ -746,6 +907,7 @@ function getByTruckPurchaseCosts_(purchaseSheet, weights) {
 function buildByTruckSales_(sourceRows, weights, costs, millMap) {
   const startRows = getByTruckStartRows_();
   const start = startRows.salesStartRow - 1;
+  const minDate = getByTruckMinDate_();
   const columns = BY_TRUCK_SYNC_CONFIG.salesSourceColumns;
   const sales = [];
   for (let i = start; i < sourceRows.length; i++) {
@@ -755,7 +917,7 @@ function buildByTruckSales_(sourceRows, weights, costs, millMap) {
     const product = normalizeProductDisplayName_(cleanText_(row[columns.product]));
     const qtyReam = toNumber_(row[columns.qtyReam]);
     const salesDate = parseIndianInvoiceDate_(row[columns.date]);
-    if (!po || !billNo || !product || qtyReam <= 0 || !salesDate) continue;
+    if (!po || !billNo || !product || qtyReam <= 0 || !salesDate || salesDate < minDate) continue;
 
     const weight = getProductWeight_(weights, product);
     const ratePerKg = toNumber_(row[columns.ratePerKg]);

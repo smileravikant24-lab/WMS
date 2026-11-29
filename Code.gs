@@ -187,6 +187,8 @@ function onOpen() {
       .addItem('⚡ Activate All WMS Triggers (1-Click)', 'activateAllWMSTriggers')
       .addItem('🛑 Stop All Triggers', 'removeAutoMasterTriggers')
       .addSeparator()
+      .addItem('🧹 Clean Pre-October By Truck Stock (-2000 Fix)', 'cleanPreOctoberByTruckData')
+      .addSeparator()
       .addItem('🔄 Rebuild All Warehouses (MasterStock)', 'rebuildAllMaster')
       .addSeparator()
       .addItem('📍 Rebuild Mukherjee Nagar Only', 'rebuildMukherjeeNagarOnly')
@@ -2004,6 +2006,19 @@ function _rebuildSingleWarehouse(ss, warehouse, recomputeFn) {
     for (let i = 1; i < d.length; i++) {
       if (d[i][mi] && d[i][pi] && (ciEquals(d[i][fi], warehouse) || ciEquals(d[i][ti], warehouse))) {
         combos.add(`${d[i][mi]}||${d[i][pi]}`);
+      }
+    }
+  }
+
+  // Also include any items already listed in MasterStock for this warehouse so that
+  // any removed or historical rows correctly reset the stock to zero instead of leaving stale ghost values
+  const mSheet = ss.getSheetByName('MasterStock');
+  if (mSheet && mSheet.getLastRow() > 1) {
+    const d = mSheet.getDataRange().getValues();
+    for (let i = 1; i < d.length; i++) {
+      const mill = d[i][0], prod = d[i][1], wh = d[i][2];
+      if (ciEquals(wh, warehouse) && mill && prod) {
+        combos.add(`${mill}||${prod}`);
       }
     }
   }

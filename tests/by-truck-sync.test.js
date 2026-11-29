@@ -119,6 +119,9 @@ function createHarness() {
   const wms = new FakeSpreadsheet({
     'PurchaseLog_By Truck': new FakeSheet('PurchaseLog_By Truck', [purchaseHeaders]),
     'SalesLog_By Truck': new FakeSheet('SalesLog_By Truck', [salesHeaders]),
+    MasterStock: new FakeSheet('MasterStock', [
+      ['Mill', 'Product', 'Warehouse', 'Total Qty', 'Avg_GST', 'Avg_NonGST', 'Total Value', 'Unit']
+    ]),
     ProductWeights: new FakeSheet('ProductWeights', [
       ['Product', 'Kg per Ream'],
       ['A4', 22]
@@ -599,5 +602,79 @@ test('dedupeByTruckSheet_ removes duplicate rows when sales or purchase repeat',
   const deleted = context.dedupeByTruckSheet_(pSheet, 'purchase');
   assert.equal(deleted, 1);
   assert.equal(pSheet.getLastRow(), 2);
+});
+
+test('skips purchase and sales rows dated before October 1, 2026 (such as July 2026)', () => {
+  const { context, source, wms } = createHarness();
+  const orders = source.getSheetByName('Orders (Readable)');
+  const workflow = source.getSheetByName('Workflow');
+
+  // Purchase with July 2026 date (pre-October)
+  appendSource(orders, sourcePurchase('PO-JULY', 2, 100, 0, 0, 'yes', '15/07/2026'));
+  // Purchase with October 2026 date (valid)
+  appendSource(orders, sourcePurchase('PO-OCT', 2, 100, 0, 0, 'yes', '05/10/2026'));
+
+  // Sales with July 2026 date (pre-October, e.g. NR Copier 2000)
+  appendSource(workflow, sourceSale('PO-JULY', 'B-JULY', 2000, 3, '20/07/2026'));
+  // Sales with November 2026 date (valid)
+  appendSource(workflow, sourceSale('PO-OCT', 'B-OCT', 10, 3, '15/11/2026'));
+
+  context.syncByTruckData();
+
+  const pSheet = wms.getSheetByName('PurchaseLog_By Truck');
+  const sSheet = wms.getSheetByName('SalesLog_By Truck');
+
+  // Only the October purchase should be synced (1 row + header = 2)
+  assert.equal(pSheet.getLastRow(), 2);
+  const pHeaders = pSheet.data[0];
+  assert.equal(pSheet.data[1][pHeaders.indexOf('PO No')], 'PO-OCT');
+
+  // Only the November sale should be synced (1 row + header = 2)
+  assert.equal(sSheet.getLastRow(), 2);
+  const sHeaders = sSheet.data[0];
+  assert.equal(sSheet.data[1][sHeaders.indexOf('PO No')], 'PO-OCT');
+});
+
+test('cleanPreOctoberByTruckData removes pre-October rows and cleans NR Copier negative stock', () => {
+  const { context, wms } = createHarness();
+  const pSheet = wms.getSheetByName('PurchaseLog_By Truck');
+  const sSheet = wms.getSheetByName('SalesLog_By Truck');
+  const mSheet = wms.getSheetByName('MasterStock');
+  const pHeaders = pSheet.data[0];
+  const sHeaders = sSheet.data[0];
+
+  // Insert a July automated sale row (e.g. NR Copier July sale that caused negative stock)
+  sSheet.data.push(paddedRow(sHeaders.length, {
+    [sHeaders.indexOf('Date')]: new Date(2026, 6, 20),
+    [sHeaders.indexOf('Product')]: 'NR COPIER A4 75 GSM',
+    [sHeaders.indexOf('Qty')]: 2000,
+    [sHeaders.indexOf('Warehouse')]: 'By Truck',
+    [sHeaders.indexOf('__WMS_SOURCE_KEY')]: 'sales:175'
+  }));
+
+  // Insert a valid October sale row
+  sSheet.data.push(paddedRow(sHeaders.length, {
+    [sHeaders.indexOf('Date')]: new Date(2026, 9, 15),
+    [sHeaders.indexOf('Product')]: 'NR COPIER A4 75 GSM',
+    [sHeaders.indexOf('Qty')]: 50,
+    [sHeaders.indexOf('Warehouse')]: 'By Truck',
+    [sHeaders.indexOf('__WMS_SOURCE_KEY')]: 'sales:350'
+  }));
+
+  // MasterStock currently has -2000 for NR Copier
+  mSheet.data.push([
+    'NR Agarwal', 'NR COPIER A4 75 GSM', 'By Truck', -2000, 300, 0, -600000, 'Ream'
+  ]);
+
+  const res = context.cleanPreOctoberByTruckData();
+  assert.equal(res.status, 'success');
+  assert.equal(res.sDeleted, 1); // July sale removed
+
+  // Remaining rows in SalesLog: header + 1 valid October sale
+  assert.equal(sSheet.getLastRow(), 2);
+  assert.equal(sSheet.data[1][sHeaders.indexOf('Qty')], 50);
+
+  // MasterStock negative stock reset to 0
+  assert.equal(mSheet.data[1][3], 0);
 });
 
