@@ -811,8 +811,9 @@ function buildByTruckPurchases_(sourceRows, weights, millMap) {
     const product = normalizeProductDisplayName_(cleanText_(row[columns.product]));
     const qtyKg = toNumber_(row[columns.qtyKg]);
     const invoiceDate = parseIndianInvoiceDate_(row[columns.date]);
+    const st = normalizeText_(row[columns.status]);
     if (
-      normalizeText_(row[columns.status]) !== 'yes' ||
+      (st !== 'yes' && st !== 'done') ||
       !invoiceDate ||
       invoiceDate < minDate ||
       !po ||
@@ -1339,7 +1340,8 @@ function parseIndianInvoiceDate_(value) {
   if (Object.prototype.toString.call(value) === '[object Date]') {
     return Number.isNaN(value.getTime()) ? null : value;
   }
-  const match = cleanText_(value).match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  const text = cleanText_(value);
+  const match = text.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:\s+.*)?$/);
   if (!match) return null;
   const day = Number(match[1]);
   const month = Number(match[2]);

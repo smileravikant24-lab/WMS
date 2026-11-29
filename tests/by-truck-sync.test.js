@@ -687,13 +687,14 @@ test('syncs multiple inwards on the same date (e.g. 04/11 1260 reams & 5260 ream
   weights.data.push(['BILT WHITE COPIER A4 75 GSM', 2.34]);
 
   // Two purchases on 04/11/2026: 70 GSM (1260 reams) and 75 GSM (5260 reams)
+  // Tested with timestamp '04/11/2026 13:51' and status 'done' (as in Master Data screenshot row 287/288)
   // 1260 reams * 2.18 kg = 2746.8 kg
   // 5260 reams * 2.34 kg = 12308.4 kg
   appendSource(orders, paddedRow(30, {
-    0: 'PO-BILT-1', 3: 'BILT WHITE COPIER A4 70 GSM', 6: 64, 7: 2746.8, 22: '04/11/2026', 25: 'yes', 28: 0, 29: 0
+    0: 'PO-BILT-1', 3: 'BILT WHITE COPIER A4 70 GSM', 6: 64, 7: 2746.8, 22: '04/11/2026 13:51', 25: 'done', 28: 0, 29: 0
   }));
   appendSource(orders, paddedRow(30, {
-    0: 'PO-BILT-2', 3: 'BILT WHITE COPIER A4 75 GSM', 6: 64, 7: 12308.4, 22: '04/11/2026', 25: 'yes', 28: 0, 29: 0
+    0: 'PO-BILT-2', 3: 'BILT WHITE COPIER A4 75 GSM', 6: 64, 7: 12308.4, 22: '04/11/2026 13:51', 25: 'yes', 28: 0, 29: 0
   }));
 
   // Add a sale
