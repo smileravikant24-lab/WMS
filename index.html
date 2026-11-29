@@ -220,6 +220,20 @@
                 return await response.json();
             }
 
+            if (funcName === 'saveProductMasterItem') {
+                const item = args[0];
+                const payload = {
+                    action: 'saveProductMasterItem',
+                    item: item
+                };
+                const response = await fetch(APPS_SCRIPT_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify(payload)
+                });
+                return await response.json();
+            }
+
             // Read actions: GET requests
             const params = new URLSearchParams();
             params.append('action', funcName);
@@ -494,6 +508,21 @@
             const globalSearchRequested = useRef('');
             const partyReportRequested = useRef(false);
             const autoRefreshCallback = useRef(null);
+
+            // ── Product Master Catalog States ──
+            const [pmSearch, setPmSearch] = useState('');
+            const [pmFilterMill, setPmFilterMill] = useState('All');
+            const [pmEditingItem, setPmEditingItem] = useState(null);
+            const [pmForm, setPmForm] = useState({
+                mill: '',
+                name: '',
+                baseUnit: 'Ream',
+                supplier: '',
+                reamPerBox: '5',
+                kgPerReam: '0',
+                status: 'Active'
+            });
+            const [pmLoading, setPmLoading] = useState(false);
 
             const [formData, setFormData] = useState({
                 date: new Date().toISOString().split('T')[0], warehouse: '', toWarehouse: '',
@@ -1450,6 +1479,104 @@
                 return salesReportSort.direction * ((Number(left) || 0) - (Number(right) || 0));
             }), [salesReportSummary.rows, salesReportSort]);
 
+            // ── Product Master Catalog Handlers ──
+            const handlePmEdit = (item) => {
+                setPmEditingItem(item);
+                setPmForm({
+                    mill: item.mill || '',
+                    name: item.name || '',
+                    baseUnit: item.baseUnit || 'Ream',
+                    supplier: item.supplier || '',
+                    reamPerBox: item.reamPerBox !== undefined && item.reamPerBox !== null ? String(item.reamPerBox) : '5',
+                    kgPerReam: item.kgPerReam !== undefined && item.kgPerReam !== null ? String(item.kgPerReam) : '0',
+                    status: item.status || 'Active'
+                });
+            };
+
+            const handlePmNew = () => {
+                setPmEditingItem({});
+                setPmForm({
+                    mill: '',
+                    name: '',
+                    baseUnit: 'Ream',
+                    supplier: '',
+                    reamPerBox: '5',
+                    kgPerReam: '0',
+                    status: 'Active'
+                });
+            };
+
+            const handlePmCancel = () => {
+                setPmEditingItem(null);
+            };
+
+            const handlePmSave = () => {
+                if (!pmForm.mill.trim() || !pmForm.name.trim()) {
+                    return Toast.fire({ icon: 'warning', title: 'Mill & Product Name required!' });
+                }
+                setPmLoading(true);
+                google.script.run
+                    .withSuccessHandler(res => {
+                        setPmLoading(false);
+                        let parsed = res;
+                        if (typeof res === 'string') {
+                            try { parsed = JSON.parse(res); } catch (e) {}
+                        }
+                        if (parsed && (parsed.status === 'success' || parsed.success)) {
+                            Toast.fire({ icon: 'success', title: 'Product Master Saved!' });
+                            setPmEditingItem(null);
+                            refreshData();
+                        } else {
+                            Toast.fire({ icon: 'error', title: (parsed && parsed.message) || 'Failed to save product' });
+                        }
+                    })
+                    .withFailureHandler(err => {
+                        setPmLoading(false);
+                        Toast.fire({ icon: 'error', title: err.message || 'Error saving product' });
+                    })
+                    .saveProductMasterItem(pmForm);
+            };
+
+            const handleInitPm = () => {
+                Swal.fire({
+                    title: 'Sync / Upgrade Product Master?',
+                    text: 'Yeh ProductMaster sheet ke headers aur weights ko unify karega bina kisi live data ko chhede.',
+                    icon: 'question',
+                    showCancelButton: true,
+                    confirmButtonText: 'Yes, Upgrade!',
+                    confirmButtonColor: '#2563eb'
+                }).then(confirm => {
+                    if (!confirm.isConfirmed) return;
+                    setPmLoading(true);
+                    google.script.run
+                        .withSuccessHandler(res => {
+                            setPmLoading(false);
+                            Toast.fire({ icon: 'success', title: 'ProductMaster Synced!' });
+                            refreshData();
+                        })
+                        .withFailureHandler(err => {
+                            setPmLoading(false);
+                            Toast.fire({ icon: 'error', title: err.message || 'Sync failed' });
+                        })
+                        .initUnifiedProductMaster();
+                });
+            };
+
+            const pmFilteredItems = useMemo(() => {
+                return masterItems.filter(item => {
+                    const matchSearch = !pmSearch ||
+                        (item.name && item.name.toLowerCase().includes(pmSearch.toLowerCase())) ||
+                        (item.mill && item.mill.toLowerCase().includes(pmSearch.toLowerCase())) ||
+                        (item.supplier && item.supplier.toLowerCase().includes(pmSearch.toLowerCase()));
+                    const matchMill = pmFilterMill === 'All' || item.mill === pmFilterMill;
+                    return matchSearch && matchMill;
+                });
+            }, [masterItems, pmSearch, pmFilterMill]);
+
+            const pmUniqueMills = useMemo(() => {
+                return [...new Set(masterItems.map(m => m.mill).filter(Boolean))].sort();
+            }, [masterItems]);
+
             const tabs = [
                 { id: 'dashboard', icon: '📊', label: 'Dashboard', short: 'Dash' },
                 { id: 'in', icon: '📥', label: 'Stock In', short: 'In' },
@@ -1461,6 +1588,7 @@
                 { id: 'search', icon: '🔍', label: 'Search', short: 'Search' },
                 { id: 'partyreport', icon: '👤', label: 'Party Report', short: 'Party' },
                 { id: 'salesreport', icon: '📈', label: 'Gross Profit Report', short: 'Profit' },
+                { id: 'productmaster', icon: '📦', label: 'Product Master', short: 'Catalog' },
             ];
 
             const switchTab = (id) => { setActiveTab(id); setOrderItems([]); setFormData(prev => ({ ...prev, product: '', qty: '', price: '', warehouse: '', toWarehouse: '', mill: '', billType: 'GST', billNo: '', netBillNo: '', partyName: '', padNo: '', discount: '0', freight: '0', freightRecovered: 'No', insurance: '0', cartage: '0', loading: '0' })); setSearchQuery(''); setPartySearch(''); };
@@ -1515,7 +1643,7 @@
 
                         {/* Mobile nav */}
                         <div className="mobile-nav flex-row items-center justify-around py-2 px-1 border-t border-slate-800 gap-2">
-                            {tabs.filter(t => ['dashboard', 'in', 'out', 'transfer', 'report', 'salesreport'].includes(t.id)).map(tab => (
+                            {tabs.filter(t => ['dashboard', 'in', 'out', 'transfer', 'report', 'salesreport', 'productmaster'].includes(t.id)).map(tab => (
                                 <button key={tab.id} onClick={() => switchTab(tab.id)} className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[9px] font-bold transition ${activeTab === tab.id ? 'bg-blue-600 text-white' : 'text-slate-500'}`}>
                                     <span className="text-base">{tab.icon}</span><span>{tab.short}</span>
                                 </button>
@@ -2317,6 +2445,310 @@
                                                     </div>
                                                 );
                                             })}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* ── PRODUCT MASTER CATALOG ── */}
+                            {activeTab === 'productmaster' && (
+                                <div className="max-w-7xl mx-auto space-y-6">
+                                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                                        <div>
+                                            <h1 className="text-3xl font-black uppercase tracking-tighter text-slate-800 flex items-center gap-3">
+                                                <span>📦 Product Master Catalog</span>
+                                                <span className="text-xs bg-blue-100 text-blue-700 font-bold px-3 py-1 rounded-full uppercase tracking-normal">Central Master</span>
+                                            </h1>
+                                            <p className="text-xs font-bold text-slate-500 mt-1">Unified product catalog for WMS, Order Form, and Purchase Form</p>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            <button
+                                                onClick={handleInitPm}
+                                                disabled={pmLoading}
+                                                className="px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-black text-xs uppercase shadow transition flex items-center gap-2">
+                                                ⚡ Upgrade / Sync Master
+                                            </button>
+                                            <button
+                                                onClick={handlePmNew}
+                                                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-black text-xs uppercase shadow transition flex items-center gap-2">
+                                                + Add Product
+                                            </button>
+                                            <button
+                                                onClick={() => refreshData()}
+                                                className="p-2.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl transition font-bold text-xs"
+                                                title="Refresh Catalog">
+                                                🔄
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {/* KPI Summary Cards */}
+                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                                        <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
+                                            <div className="text-[10px] font-black text-slate-400 uppercase">Total Products</div>
+                                            <div className="text-2xl font-black text-slate-800 mt-1">{masterItems.length}</div>
+                                        </div>
+                                        <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
+                                            <div className="text-[10px] font-black text-slate-400 uppercase">Brands / Mills</div>
+                                            <div className="text-2xl font-black text-blue-600 mt-1">{pmUniqueMills.length}</div>
+                                        </div>
+                                        <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
+                                            <div className="text-[10px] font-black text-slate-400 uppercase">Packing Defined (Ream/Box)</div>
+                                            <div className="text-2xl font-black text-emerald-600 mt-1">
+                                                {masterItems.filter(i => Number(i.reamPerBox) > 0).length}
+                                            </div>
+                                        </div>
+                                        <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
+                                            <div className="text-[10px] font-black text-slate-400 uppercase">Weights Defined (Kg/Ream)</div>
+                                            <div className="text-2xl font-black text-indigo-600 mt-1">
+                                                {masterItems.filter(i => Number(i.kgPerReam) > 0).length}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Filter Bar */}
+                                    <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm flex flex-col md:flex-row items-center gap-4">
+                                        <div className="flex-1 w-full relative">
+                                            <span className="absolute left-3 top-3.5 text-slate-400">🔍</span>
+                                            <input
+                                                type="text"
+                                                className="w-full pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-xs focus:border-blue-500 outline-none"
+                                                placeholder="Search by Product Name, WMS Brand, or Supplier Legal Name..."
+                                                value={pmSearch}
+                                                onChange={e => setPmSearch(e.target.value)}
+                                            />
+                                        </div>
+                                        <div className="w-full md:w-64">
+                                            <select
+                                                className="w-full py-2.5 px-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-xs focus:border-blue-500 outline-none"
+                                                value={pmFilterMill}
+                                                onChange={e => setPmFilterMill(e.target.value)}>
+                                                <option value="All">All Brands / Mills ({pmUniqueMills.length})</option>
+                                                {pmUniqueMills.map(m => (
+                                                    <option key={m} value={m}>{m}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <div className="text-xs font-bold text-slate-500 whitespace-nowrap">
+                                            Showing <span className="text-blue-600 font-black">{pmFilteredItems.length}</span> of {masterItems.length}
+                                        </div>
+                                    </div>
+
+                                    {/* Product Catalog Table */}
+                                    <div className="bg-white rounded-[2rem] border border-slate-100 shadow-xl overflow-hidden">
+                                        <div className="overflow-x-auto">
+                                            <table className="w-full text-left border-collapse">
+                                                <thead>
+                                                    <tr className="bg-slate-900 text-white text-[10px] font-black uppercase tracking-wider">
+                                                        <th className="p-3.5 pl-6">#</th>
+                                                        <th className="p-3.5">WMS Brand (Mill)</th>
+                                                        <th className="p-3.5">Product Name</th>
+                                                        <th className="p-3.5">Base Unit</th>
+                                                        <th className="p-3.5">Supplier Legal Name (Purchase Form)</th>
+                                                        <th className="p-3.5 text-center">Packing (Ream/Box)</th>
+                                                        <th className="p-3.5 text-center">Weight (Kg/Ream)</th>
+                                                        <th className="p-3.5 text-center">Status</th>
+                                                        <th className="p-3.5 pr-6 text-center">Action</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-slate-100 text-xs">
+                                                    {pmFilteredItems.length === 0 ? (
+                                                        <tr>
+                                                            <td colSpan="9" className="p-8 text-center text-slate-400 font-bold">
+                                                                No products found matching your search.
+                                                            </td>
+                                                        </tr>
+                                                    ) : (
+                                                        pmFilteredItems.map((item, idx) => (
+                                                            <tr key={idx} className="hover:bg-blue-50/50 transition font-medium">
+                                                                <td className="p-3.5 pl-6 text-slate-400 font-bold">{idx + 1}</td>
+                                                                <td className="p-3.5 font-black text-blue-700">
+                                                                    <span className="bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg">
+                                                                        {item.mill || '-'}
+                                                                    </span>
+                                                                </td>
+                                                                <td className="p-3.5 font-bold text-slate-800">{item.name}</td>
+                                                                <td className="p-3.5 text-slate-600 font-semibold">{item.baseUnit || 'Ream'}</td>
+                                                                <td className="p-3.5">
+                                                                    {item.supplier ? (
+                                                                        <span className="text-slate-800 font-bold flex items-center gap-1.5">
+                                                                            🏢 {item.supplier}
+                                                                        </span>
+                                                                    ) : (
+                                                                        <span className="text-slate-400 italic text-[11px]">Same as brand</span>
+                                                                    )}
+                                                                </td>
+                                                                <td className="p-3.5 text-center font-black text-slate-700">
+                                                                    <span className="bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-0.5 rounded-md">
+                                                                        {item.reamPerBox || 5}
+                                                                    </span>
+                                                                </td>
+                                                                <td className="p-3.5 text-center font-black text-slate-700">
+                                                                    <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-2.5 py-0.5 rounded-md">
+                                                                        {item.kgPerReam ? `${item.kgPerReam} kg` : '-'}
+                                                                    </span>
+                                                                </td>
+                                                                <td className="p-3.5 text-center">
+                                                                    <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${
+                                                                        item.status === 'Inactive'
+                                                                            ? 'bg-slate-100 text-slate-500'
+                                                                            : 'bg-emerald-100 text-emerald-700'
+                                                                    }`}>
+                                                                        {item.status || 'Active'}
+                                                                    </span>
+                                                                </td>
+                                                                <td className="p-3.5 pr-6 text-center">
+                                                                    <button
+                                                                        onClick={() => handlePmEdit(item)}
+                                                                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-black text-[11px] shadow transition">
+                                                                        Edit ✏️
+                                                                    </button>
+                                                                </td>
+                                                            </tr>
+                                                        ))
+                                                    )}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+
+                                    {/* Edit / Add Modal */}
+                                    {pmEditingItem !== null && (
+                                        <div className="fixed inset-0 z-[200] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+                                            <div className="bg-white w-full max-w-xl rounded-[2rem] shadow-2xl border border-slate-100 overflow-hidden animate-scale-up">
+                                                <div className="bg-slate-900 text-white p-5 px-6 flex justify-between items-center">
+                                                    <h3 className="font-black text-base uppercase tracking-wider flex items-center gap-2">
+                                                        {pmEditingItem.name ? '✏️ Edit Product' : '➕ Add New Product'}
+                                                    </h3>
+                                                    <button onClick={handlePmCancel} className="text-slate-400 hover:text-white font-black text-xl">✕</button>
+                                                </div>
+                                                <div className="p-6 space-y-4">
+                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                        <div>
+                                                            <label className="text-[10px] font-black text-slate-500 uppercase ml-1">WMS Brand (Mill) *</label>
+                                                            <input
+                                                                type="text"
+                                                                list="pm-mill-options"
+                                                                className="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl font-bold uppercase text-xs focus:border-blue-500 outline-none"
+                                                                placeholder="e.g. Double A, BILT, Satia"
+                                                                value={pmForm.mill}
+                                                                onChange={e => setPmForm({ ...pmForm, mill: e.target.value })}
+                                                            />
+                                                            <datalist id="pm-mill-options">
+                                                                {pmUniqueMills.map(m => <option key={m} value={m} />)}
+                                                            </datalist>
+                                                        </div>
+                                                        <div>
+                                                            <label className="text-[10px] font-black text-slate-500 uppercase ml-1">Base Unit</label>
+                                                            <select
+                                                                className="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-xs focus:border-blue-500 outline-none"
+                                                                value={pmForm.baseUnit}
+                                                                onChange={e => setPmForm({ ...pmForm, baseUnit: e.target.value })}>
+                                                                <option value="Ream">Ream</option>
+                                                                <option value="Pkt">Pkt</option>
+                                                                <option value="Box">Box</option>
+                                                                <option value="Sheet">Sheet</option>
+                                                                <option value="Kg">Kg</option>
+                                                                <option value="Bundle">Bundle</option>
+                                                            </select>
+                                                        </div>
+                                                    </div>
+
+                                                    <div>
+                                                        <label className="text-[10px] font-black text-slate-500 uppercase ml-1">Product Name *</label>
+                                                        <input
+                                                            type="text"
+                                                            className="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl font-bold uppercase text-xs focus:border-blue-500 outline-none"
+                                                            placeholder="e.g. DOUBLE A A4 70 GSM"
+                                                            value={pmForm.name}
+                                                            onChange={e => setPmForm({ ...pmForm, name: e.target.value })}
+                                                        />
+                                                    </div>
+
+                                                    <div>
+                                                        <label className="text-[10px] font-black text-slate-500 uppercase ml-1">
+                                                            Supplier Legal Name (Purchase Form)
+                                                        </label>
+                                                        <input
+                                                            type="text"
+                                                            list="pm-supplier-options"
+                                                            className="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-xs focus:border-blue-500 outline-none"
+                                                            placeholder="e.g. Double A Public Company Limited, Khanna Paper Mills LTD"
+                                                            value={pmForm.supplier}
+                                                            onChange={e => setPmForm({ ...pmForm, supplier: e.target.value })}
+                                                        />
+                                                        <datalist id="pm-supplier-options">
+                                                            <option value="Double A Public Company Limited" />
+                                                            <option value="Ballarpur Industries Ltd" />
+                                                            <option value="Khanna Paper Mills LTD" />
+                                                            <option value="Satia Industries Limited" />
+                                                            <option value="N R Agarwal Industries Limited" />
+                                                            <option value="Ruchira Papers Limited" />
+                                                            <option value="Seth Faqir Chand Karwa & Co. (LDH)" />
+                                                            <option value="Seth Faqir Chand Karwa & Co. (CHD)" />
+                                                            <option value="Sachin Sales Corporation" />
+                                                            <option value="Param Shubham Vanijya Limited" />
+                                                            <option value="Vikel Business Corporation" />
+                                                            <option value="Andhra Paper Limited" />
+                                                            <option value="S K Enterprises" />
+                                                            <option value="Document Corner" />
+                                                        </datalist>
+                                                        <span className="text-[10px] text-slate-400 mt-0.5 block">Purchase form PO me standard supplier name yahi se match hoga.</span>
+                                                    </div>
+
+                                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                                        <div>
+                                                            <label className="text-[10px] font-black text-slate-500 uppercase ml-1">Ream Per Box</label>
+                                                            <input
+                                                                type="number"
+                                                                className="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-xs focus:border-blue-500 outline-none"
+                                                                placeholder="e.g. 5, 10"
+                                                                value={pmForm.reamPerBox}
+                                                                onChange={e => setPmForm({ ...pmForm, reamPerBox: e.target.value })}
+                                                            />
+                                                            <span className="text-[10px] text-slate-400 mt-0.5 block">Order Form packing ratio</span>
+                                                        </div>
+                                                        <div>
+                                                            <label className="text-[10px] font-black text-slate-500 uppercase ml-1">Weight (Kg/Ream)</label>
+                                                            <input
+                                                                type="number"
+                                                                step="0.001"
+                                                                className="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-xs focus:border-blue-500 outline-none"
+                                                                placeholder="e.g. 2.34"
+                                                                value={pmForm.kgPerReam}
+                                                                onChange={e => setPmForm({ ...pmForm, kgPerReam: e.target.value })}
+                                                            />
+                                                            <span className="text-[10px] text-slate-400 mt-0.5 block">By Truck sync & Kg weight</span>
+                                                        </div>
+                                                        <div>
+                                                            <label className="text-[10px] font-black text-slate-500 uppercase ml-1">Status</label>
+                                                            <select
+                                                                className="w-full mt-1 p-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-xs focus:border-blue-500 outline-none"
+                                                                value={pmForm.status}
+                                                                onChange={e => setPmForm({ ...pmForm, status: e.target.value })}>
+                                                                <option value="Active">Active</option>
+                                                                <option value="Inactive">Inactive</option>
+                                                            </select>
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
+                                                        <button
+                                                            type="button"
+                                                            onClick={handlePmCancel}
+                                                            className="px-5 py-2.5 border border-slate-300 text-slate-600 rounded-xl font-black text-xs uppercase hover:bg-slate-50 transition">
+                                                            Cancel
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            disabled={pmLoading}
+                                                            onClick={handlePmSave}
+                                                            className={`px-6 py-2.5 bg-blue-600 text-white rounded-xl font-black text-xs uppercase shadow-lg hover:bg-blue-700 transition ${pmLoading ? 'btn-spin' : ''}`}>
+                                                            {pmLoading ? 'Saving...' : 'Save Product 💾'}
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </div>
                                         </div>
                                     )}
                                 </div>

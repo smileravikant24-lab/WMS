@@ -83,6 +83,9 @@ function doGet(e) {
       case 'cleanInvalidNonGstPrices':
         return jsonOutput(cleanInvalidNonGstPrices());
 
+      case 'initUnifiedProductMaster':
+        return jsonOutput(initUnifiedProductMaster());
+
       case 'syncMaster':
       case 'autoUpdateMaster':
         return jsonOutput(checkAndSyncNewRows(p.forceAll === 'true'));
@@ -151,6 +154,14 @@ function doPost(e) {
       case 'syncMaster':
       case 'autoUpdateMaster':
         result = checkAndSyncNewRows(payload.forceAll === true);
+        break;
+
+      case 'saveProductMasterItem':
+        result = saveProductMasterItem(payload.item);
+        break;
+
+      case 'initUnifiedProductMaster':
+        result = initUnifiedProductMaster();
         break;
 
       default:
@@ -2633,15 +2644,231 @@ function getPartiesFromSheet(baseSheetName) {
 function getProductMasterList() {
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('ProductMaster');
   if (!sheet) return JSON.stringify([]);
-  const data = sheet.getDataRange().getValues(), map = new Map();
+  const data = sheet.getDataRange().getValues();
+  if (data.length <= 1) return JSON.stringify([]);
+
+  const headers = data[0].map(h => String(h || '').toLowerCase().trim());
+  let mi = headers.indexOf('category') !== -1 ? headers.indexOf('category') : headers.indexOf('mill');
+  if (mi === -1) mi = 1;
+  let pi = headers.indexOf('product name') !== -1 ? headers.indexOf('product name') : headers.indexOf('product');
+  if (pi === -1) pi = 2;
+  let ui = headers.indexOf('base unit') !== -1 ? headers.indexOf('base unit') : headers.indexOf('unit');
+  if (ui === -1) ui = 3;
+  let si = headers.indexOf('supplier name') !== -1 ? headers.indexOf('supplier name') : headers.indexOf('supplier');
+  if (si === -1 && headers.length > 4) si = 4;
+  let pki = headers.indexOf('ream per box') !== -1 ? headers.indexOf('ream per box') : headers.indexOf('packing');
+  if (pki === -1 && headers.length > 5) pki = 5;
+  let wti = headers.indexOf('kg per ream') !== -1 ? headers.indexOf('kg per ream') : headers.indexOf('weight');
+  if (wti === -1 && headers.length > 6) wti = 6;
+  let sti = headers.indexOf('status') !== -1 ? headers.indexOf('status') : (headers.length > 7 ? 7 : -1);
+
+  const map = new Map();
   for (let i = 1; i < data.length; i++) {
-    if (data[i][1] && data[i][2]) {
-      const m = data[i][1].toString().trim(), p = data[i][2].toString().trim();
-      const k = m.toLowerCase().replace(/\s+/g, ' ') + '||' + p.toLowerCase().replace(/\s+/g, ' ');
-      if (!map.has(k)) map.set(k, { mill: m, name: p, baseUnit: data[i][3] || 'Ream', label: m + ' - ' + p });
+    const m = String(data[i][mi] || '').trim();
+    const p = String(data[i][pi] || '').trim();
+    if (!m || !p) continue;
+    const k = m.toLowerCase().replace(/\s+/g, ' ') + '||' + p.toLowerCase().replace(/\s+/g, ' ');
+    if (!map.has(k)) {
+      const u = ui >= 0 && data[i][ui] ? String(data[i][ui]).trim() : 'Ream';
+      const s = si >= 0 && data[i][si] ? String(data[i][si]).trim() : '';
+      const pk = pki >= 0 && data[i][pki] ? (parseFloat(data[i][pki]) || 5) : 5;
+      const wt = wti >= 0 && data[i][wti] ? (parseFloat(data[i][wti]) || 0) : 0;
+      const st = sti >= 0 && data[i][sti] ? String(data[i][sti]).trim() : 'Active';
+      map.set(k, {
+        mill: m,
+        name: p,
+        baseUnit: u,
+        supplier: s,
+        reamPerBox: pk,
+        kgPerReam: wt,
+        status: st,
+        label: m + ' - ' + p
+      });
     }
   }
   return JSON.stringify(Array.from(map.values()));
+}
+
+/**
+ * Saves or updates a product in ProductMaster and mirrors weight to ProductWeights.
+ */
+function saveProductMasterItem(itemData) {
+  if (!itemData || !itemData.name || !itemData.mill) {
+    return { status: 'error', message: 'Mill and Product Name are required' };
+  }
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName('ProductMaster');
+  const targetHeaders = ['S.No', 'Category', 'Product Name', 'Base Unit', 'Supplier Name', 'Ream Per Box', 'Kg per Ream', 'Status'];
+
+  if (!sheet) {
+    sheet = ss.insertSheet('ProductMaster');
+    sheet.appendRow(targetHeaders);
+    sheet.setFrozenRows(1);
+    sheet.getRange(1, 1, 1, targetHeaders.length).setFontWeight('bold').setBackground('#1e40af').setFontColor('#ffffff');
+  } else {
+    const currH = sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), 1)).getValues()[0].map(h => String(h || '').trim());
+    if (currH.length < targetHeaders.length) {
+      sheet.getRange(1, 1, 1, targetHeaders.length).setValues([targetHeaders]);
+      sheet.getRange(1, 1, 1, targetHeaders.length).setFontWeight('bold').setBackground('#1e40af').setFontColor('#ffffff');
+    }
+  }
+
+  const data = sheet.getDataRange().getValues();
+  const mill = String(itemData.mill || '').trim();
+  const prod = String(itemData.name || '').trim();
+  const unit = String(itemData.baseUnit || 'Ream').trim();
+  const supplier = String(itemData.supplier || '').trim();
+  const pack = parseFloat(itemData.reamPerBox) || 5;
+  const wt = parseFloat(itemData.kgPerReam) || 0;
+  const status = String(itemData.status || 'Active').trim();
+
+  let targetRow = -1;
+  for (let r = 1; r < data.length; r++) {
+    if (ciEquals(data[r][1], mill) && ciEqualsProduct(data[r][2], prod)) {
+      targetRow = r + 1;
+      break;
+    }
+  }
+
+  if (targetRow > 0) {
+    sheet.getRange(targetRow, 1, 1, 8).setValues([[
+      data[targetRow - 1][0] || (targetRow - 1),
+      mill,
+      prod,
+      unit,
+      supplier,
+      pack,
+      wt,
+      status
+    ]]);
+  } else {
+    const nextSno = Math.max(1, sheet.getLastRow());
+    sheet.appendRow([nextSno, mill, prod, unit, supplier, pack, wt, status]);
+  }
+
+  // Also sync into ProductWeights in background so Truck Sync and legacy tools never break!
+  try {
+    syncToProductWeightsSheet_(ss, prod, wt);
+  } catch (e) {}
+
+  return { status: 'success', message: `Product "${prod}" successfully saved in ProductMaster!` };
+}
+
+function syncToProductWeightsSheet_(ss, prod, wt) {
+  if (wt <= 0) return;
+  const wSheet = ss.getSheetByName('ProductWeights');
+  if (!wSheet) return;
+  const data = wSheet.getDataRange().getValues();
+  for (let r = 1; r < data.length; r++) {
+    if (ciEqualsProduct(data[r][0], prod)) {
+      wSheet.getRange(r + 1, 2).setValue(wt);
+      return;
+    }
+  }
+  wSheet.appendRow([prod, wt]);
+}
+
+/**
+ * One-time upgrade and consolidation of ProductMaster in WMS.
+ */
+function initUnifiedProductMaster() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName('ProductMaster');
+  const targetHeaders = ['S.No', 'Category', 'Product Name', 'Base Unit', 'Supplier Name', 'Ream Per Box', 'Kg per Ream', 'Status'];
+
+  if (!sheet) {
+    sheet = ss.insertSheet('ProductMaster');
+    sheet.appendRow(targetHeaders);
+    sheet.setFrozenRows(1);
+  }
+
+  // 1. Read existing weights from ProductWeights
+  const weightsMap = {};
+  const wSheet = ss.getSheetByName('ProductWeights');
+  if (wSheet && wSheet.getLastRow() > 1) {
+    const wd = wSheet.getDataRange().getValues();
+    for (let r = 1; r < wd.length; r++) {
+      if (wd[r][0]) weightsMap[String(wd[r][0]).trim().toUpperCase()] = parseFloat(wd[r][1]) || 0;
+    }
+  }
+
+  // Known Suppliers map
+  const suppliers = {
+    'Khanna': 'Khanna Paper Mills LTD',
+    'Ruchira': 'Ruchira Papers Limited',
+    'Satia': 'Satia Industries Limited',
+    'NR': 'N R Agarwal Industries Limited',
+    'NR Agarwal': 'N R Agarwal Industries Limited',
+    'Double A': 'Double A Public Company Limited',
+    'Andhra': 'Andhra Paper Limited',
+    'BILT': 'Ballarpur Industries Ltd',
+    'Century': 'Century Pulp & Paper',
+    'Spectra': 'Spectra Paper Mills',
+    'JK': 'JK Paper Ltd',
+    'AprilFine': 'April Fine Paper',
+    'IK': 'Indah Kiat Paper',
+    'SFCKL': 'Seth Faqir Chand Karwa & Co. (LDH)',
+    'SFCKC': 'Seth Faqir Chand Karwa & Co. (CHD)',
+    'Sachin': 'Sachin Sales Corporation',
+    'Param': 'Param Shubham Vanijya Limited',
+    'Vikel': 'Vikel Business Corporation',
+    'SK': 'S K Enterprises',
+    'DC': 'Document Corner'
+  };
+
+  // Known packing map
+  const packingMap = {
+    'DOUBLE A A4 70 GSM': 5, 'DOUBLE A A4 75 GSM': 5, 'DOUBLE A A4 80 GSM': 5, 'DOUBLE A A4 100 GSM': 4,
+    'DOUBLE A A3 70 GSM': 5,
+    'N R COPIER A4 70 GSM': 10, 'N R COPIER A4 75 GSM': 10, 'N R COPIER A4 80 GSM': 10,
+    'N R COPIER A3 70 GSM': 5, 'N R COPIER A3 75 GSM': 5,
+    'KHANNA A4 KBOLT (S) 65 GSM': 10, 'KHANNA A4 EPRINT (S) 70 GSM': 10, 'KHANNA A4 ECOPY (S) 75 GSM': 10,
+    'KHANNA A3 KBOLT (S) 65 GSM': 5, 'KHANNA FS 75 GSM': 10, 'K ONE A4 70 GSM': 10, 'FINEPRINT A4 70 GSM': 10, 'FINEPRINT A4 75 GSM': 10,
+    'SATIA A4 65 GSM': 10, 'SATIA A4 70 GSM': 10, 'SATIA A4 75 GSM': 10,
+    'SATIA A3 65 GSM': 5, 'SATIA A3 70 GSM': 5, 'SATIA A3 75 GSM': 5, 'SATIA FS 70 GSM': 10,
+    'ROZAANA A4 70 GSM': 10, 'ROZAANA A4 75 GSM': 10,
+    'I K COPY A4 70 GSM': 10, 'PP LITE A4 70 GSM': 10,
+    'PAPER ONE A4 70 GSM': 5, 'PAPER ONE A4 75 GSM': 5, 'PAPER ONE A4 100 GSM': 4, 'PAPER ONE A3 100 GSM': 4,
+    'MAPLE A4 70 GSM': 10, 'SPECTRA A4 75 GSM': 10, 'SPECTRA FS 75 GSM': 10, 'SPECTRA A3 75 GSM': 5,
+    'CENTURY STAR A4 75 GSM': 10, 'J K RED A4 75 GSM': 10,
+    'REFLECTION A4 65 GSM (B)': 10, 'REFLECTION A4 65 GSM (S)': 10, 'REFLECTION A4 70 GSM (B)': 10,
+    'REFLECTION A4 70 GSM (S)': 10, 'SUPERPRINT A4 70 GSM (S)': 10, 'REFLECTION WHITE A4 70 GSM (B)': 10,
+    'REFLECTION WHITE A4 70 GSM (S)': 10, 'REFLECTION A4 75 GSM (B)': 10, 'REFLECTION A4 75 GSM (S)': 10,
+    'REFLECTION A4 100 GSM (B)': 5, 'REFLECTION FS 70 GSM (B)': 10, 'REFLECTION A3 70 GSM (B)': 5,
+    'HP A3 70 GSM': 5,
+    'TARANG YELLOW A4 75 GSM': 5, 'TARANG PINK A4 75 GSM': 5, 'TARANG GREEN A4 75 GSM': 5,
+    'TARANG BLUE A4 75 GSM': 5, 'TARANG IVORY A4 75 GSM': 5,
+    'BILT COPY POWER A4 75 GSM': 5, 'BILT COPY POWER A4 70 GSM': 5,
+    'BILT WHITE COPIER A4 70 GSM': 5, 'BILT WHITE COPIER A4 75 GSM': 5, 'BILT WHITE COPIER A4 80 GSM': 5,
+    'REB 85/500 A4 85 GSM': 5, 'REB 100/500 A4 100 GSM': 4
+  };
+
+  const data = sheet.getDataRange().getValues();
+  let rows = [];
+
+  for (let r = 1; r < data.length; r++) {
+    const sno = data[r][0] || r;
+    const mill = String(data[r][1] || '').trim();
+    const prod = String(data[r][2] || '').trim();
+    if (!prod) continue;
+    const unit = String(data[r][3] || 'Ream').trim();
+    const prodUpper = prod.toUpperCase();
+    const existingSupplier = (data[r][4] && String(data[r][4]).trim()) || suppliers[mill] || '';
+    const existingPack = parseFloat(data[r][5]) || packingMap[prodUpper] || 5;
+    const existingWt = parseFloat(data[r][6]) || weightsMap[prodUpper] || 0;
+    const existingStatus = data[r][7] || 'Active';
+
+    rows.push([sno, mill, prod, unit, existingSupplier, existingPack, existingWt, existingStatus]);
+  }
+
+  // Rewrite with standard 8 headers and full rows
+  sheet.getRange(1, 1, 1, targetHeaders.length).setValues([targetHeaders]);
+  sheet.getRange(1, 1, 1, targetHeaders.length).setFontWeight('bold').setBackground('#1e40af').setFontColor('#ffffff');
+  if (rows.length > 0) {
+    sheet.getRange(2, 1, rows.length, targetHeaders.length).setValues(rows);
+  }
+
+  return { status: 'success', rowCount: rows.length, message: `Unified ProductMaster upgraded with ${rows.length} rows!` };
 }
 
 function getDashboardData() {
