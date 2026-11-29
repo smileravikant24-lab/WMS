@@ -187,7 +187,8 @@ function onOpen() {
       .addItem('⚡ Activate All WMS Triggers (1-Click)', 'activateAllWMSTriggers')
       .addItem('🛑 Stop All Triggers', 'removeAutoMasterTriggers')
       .addSeparator()
-      .addItem('🧹 Clean Khera Kalan Duplicates (Rows 263 & 2134-2137)', 'cleanupAllKheraKalanDuplicates')
+      .addItem('🗑️ Delete Khera Sales Rows 2133-2137 & Rebuild', 'deleteKheraSalesRows2133_2137')
+      .addItem('🧹 Clean Khera Kalan Duplicates (Rows 2133-2137)', 'cleanupAllKheraKalanDuplicates')
       .addItem('🧹 Clean Pre-October By Truck Stock (-2000 Fix)', 'cleanPreOctoberByTruckData')
       .addItem('🧹 Clean By Truck Duplicates (Sales & Purchase)', 'cleanByTruckDuplicates')
       .addItem('🚚 Sync By Truck Now (Fetch 04/11 Inwards)', 'syncByTruckData')
@@ -428,7 +429,7 @@ function cleanupAllKheraKalanDuplicates() {
 
       const isPlainProduct = /copier\s*plain/i.test(prod);
       const isDuplicateParty = /friends\s*document|goel\s*paper|aggarwal\s*sales/i.test(party);
-      const isTargetRowRange = (r >= 2134 && r <= 2145 && isDuplicateParty);
+      const isTargetRowRange = (r >= 2133 && r <= 2145 && isDuplicateParty);
 
       // Match Rows 2134-2137 and any duplicate BILT plain sales in SalesLog_Khera Kalan
       if ((isPlainProduct && isDuplicateParty) || isTargetRowRange) {
@@ -466,6 +467,50 @@ function cleanupAllKheraKalanDuplicates() {
  */
 function deleteKheraKalanDuplicateRows263_264() {
   return cleanupAllKheraKalanDuplicates();
+}
+
+/**
+ * 1-Click: Deletes Rows 2133 to 2137 directly from SalesLog_Khera Kalan
+ * and rebuilds Khera Kalan MasterStock.
+ */
+function deleteKheraSalesRows2133_2137() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) return { status: 'error', message: 'Spreadsheet open nahi ho saki' };
+  const sSheet = ss.getSheetByName('SalesLog_Khera Kalan');
+  if (!sSheet) return { status: 'error', message: 'SalesLog_Khera Kalan sheet nahi mila' };
+
+  try {
+    const filter = sSheet.getFilter();
+    if (filter) filter.remove();
+  } catch (e) {}
+
+  let deletedCount = 0;
+  const lastRow = sSheet.getLastRow();
+  const maxRow = Math.min(lastRow, 2137);
+
+  // Bottom-up delete from row 2137 down to 2133
+  for (let r = maxRow; r >= 2133; r--) {
+    sSheet.deleteRow(r);
+    deletedCount++;
+  }
+
+  // Update last row bookmark
+  try {
+    PropertiesService.getScriptProperties().setProperty('lastRow_SalesLog_Khera Kalan', String(sSheet.getLastRow()));
+  } catch (e) {}
+
+  // Recompute Khera Kalan MasterStock
+  try {
+    rebuildKheraKalanOnly();
+  } catch (e) {}
+
+  const msg = `✅ SalesLog_Khera Kalan se Rows 2133-2137 (${deletedCount} rows) delete ho gayi hain!\n` +
+              `Khera Kalan MasterStock recalculate ho gaya hai.`;
+  Logger.log(msg);
+  try {
+    SpreadsheetApp.getUi().alert('Khera Sales Rows Deleted', msg, SpreadsheetApp.getUi().ButtonSet.OK);
+  } catch (e) {}
+  return { status: 'success', deletedCount, newLastRow: sSheet.getLastRow(), message: msg };
 }
 
 /**

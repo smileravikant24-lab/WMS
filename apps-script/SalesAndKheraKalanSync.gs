@@ -357,3 +357,46 @@ function setupKheraKalanAutoTrigger() {
   console.log("✓ Success: Har 10 minute ka Automatic Trigger set ho gaya hai!");
   syncKheraKalanSales();
 }
+
+/**
+ * 1-Click: Deletes Rows 2133 to 2137 directly from SalesLog_Khera Kalan
+ * and rebuilds Khera Kalan MasterStock.
+ */
+function deleteKheraSalesRows2133_2137() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(KHERA_SYNC_CONFIG.wmsId);
+  const sSheet = ss.getSheetByName(KHERA_SYNC_CONFIG.salesTab);
+  if (!sSheet) return 'SalesLog_Khera Kalan sheet nahi mila';
+
+  try {
+    const filter = sSheet.getFilter();
+    if (filter) filter.remove();
+  } catch (e) {}
+
+  let deletedCount = 0;
+  const lastRow = sSheet.getLastRow();
+  const maxRow = Math.min(lastRow, 2137);
+
+  // Bottom-up delete from row 2137 down to 2133
+  for (let r = maxRow; r >= 2133; r--) {
+    sSheet.deleteRow(r);
+    deletedCount++;
+  }
+
+  // Update last row bookmark
+  try {
+    PropertiesService.getScriptProperties().setProperty('lastRow_SalesLog_Khera Kalan', String(sSheet.getLastRow()));
+  } catch (e) {}
+
+  if (typeof rebuildKheraKalanOnly === 'function') {
+    try { rebuildKheraKalanOnly(); } catch(e) {}
+  } else if (typeof rebuildAllMaster === 'function') {
+    try { rebuildAllMaster(); } catch(e) {}
+  }
+
+  const msg = `✅ SalesLog_Khera Kalan se Rows 2133-2137 (${deletedCount} rows) delete ho gayi hain!`;
+  Logger.log(msg);
+  try {
+    SpreadsheetApp.getUi().alert('Khera Sales Rows Deleted', msg, SpreadsheetApp.getUi().ButtonSet.OK);
+  } catch (e) {}
+  return msg;
+}
