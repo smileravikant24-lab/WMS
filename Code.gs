@@ -644,32 +644,33 @@ function backfillMissingNonGstPrices() {
     let currentAvgGST = Number(data[r][4]) || 0;
     let currentAvgNonGST = Number(data[r][5]) || 0;
 
-    if (currentAvgNonGST <= 0 || currentAvgGST <= 0) {
-      const prices = getLastPurchasePriceForProduct(ss, mill, prod, wh);
-      let changed = false;
+    const prices = getLastPurchasePriceForProduct(ss, mill, prod, wh);
+    let changed = false;
 
-      if (currentAvgNonGST <= 0) {
-        const fillPrice = prices.lastNonGst || prices.lastAny || currentAvgGST || 0;
-        if (fillPrice > 0) {
-          data[r][5] = Number(fillPrice.toFixed(2));
-          currentAvgNonGST = data[r][5];
-          changed = true;
-        }
+    // 1. If product has NO Non-GST purchase/rate-set in logs (e.g. BILT), reset Avg_NonGST to 0
+    if (prices.lastNonGst <= 0 && currentAvgNonGST > 0) {
+      if (ciEquals(mill, 'BILT')) {
+        data[r][5] = 0;
+        currentAvgNonGST = 0;
+        changed = true;
+        details.push(`Reset to 0 (No Non-GST in logs): ${prod} (${wh})`);
       }
+    } else if (currentAvgNonGST <= 0 && prices.lastNonGst > 0) {
+      data[r][5] = Number(prices.lastNonGst.toFixed(2));
+      currentAvgNonGST = data[r][5];
+      changed = true;
+      details.push(`Filled Non-GST: ${prod} (${wh}) = ${data[r][5]}`);
+    }
 
-      if (currentAvgGST <= 0) {
-        const fillGst = prices.lastAny || prices.lastNonGst || currentAvgNonGST || 0;
-        if (fillGst > 0) {
-          data[r][4] = Number(fillGst.toFixed(2));
-          currentAvgGST = data[r][4];
-          changed = true;
-        }
-      }
+    if (currentAvgGST <= 0 && prices.lastAny > 0) {
+      data[r][4] = Number(prices.lastAny.toFixed(2));
+      currentAvgGST = data[r][4];
+      changed = true;
+      details.push(`Filled GST: ${prod} (${wh}) = ${data[r][4]}`);
+    }
 
-      if (changed) {
-        updatedCount++;
-        details.push(`${prod} (${wh}): Non-GST=${data[r][5]}, GST=${data[r][4]}`);
-      }
+    if (changed) {
+      updatedCount++;
     }
   }
 
@@ -1777,15 +1778,15 @@ function _processAndWriteToMaster(master, mill, product, warehouse, events, last
     avgNetRate = Number(avgNetRate.toFixed(2));
   }
 
-  // Fallback: If Non-GST price or GST price is still 0, lookup last purchase price in warehouse log
+  // Fallback: If Non-GST price or GST price is 0, lookup purchase logs warehouse-wise
   if (avgNetRate <= 0 || avgGST <= 0) {
     const logPrices = getLastPurchasePriceForProduct(master.getParent(), mill, product, warehouse);
-    if (avgNetRate <= 0) {
-      avgNetRate = logPrices.lastNonGst || existingAvgNetRate || logPrices.lastAny || avgGST || lastGstRate || rateSetGST || 0;
-      avgNetRate = Number(avgNetRate.toFixed(2));
+    // STRICT: Only use lastNonGst for Non-GST rate! Never copy GST purchase price into Non-GST!
+    if (avgNetRate <= 0 && logPrices.lastNonGst > 0) {
+      avgNetRate = Number(logPrices.lastNonGst.toFixed(2));
     }
     if (avgGST <= 0) {
-      avgGST = existingAvgGST || logPrices.lastAny || avgNetRate || 0;
+      avgGST = existingAvgGST || logPrices.lastAny || 0;
       avgGST = Number(avgGST.toFixed(2));
     }
   }
@@ -2097,8 +2098,8 @@ function processData(payload) {
           if (masterNonGst <= 0 && passedCP <= 0) {
             // Safety fallback: fetch last purchase rate from warehouse purchase log
             const logPrices = getLastPurchasePriceForProduct(ss, item.mill, item.product, data.warehouse);
-            if (logPrices.lastNonGst > 0 || logPrices.lastAny > 0) {
-              masterNonGst = logPrices.lastNonGst || logPrices.lastAny;
+            if (logPrices.lastNonGst > 0) {
+              masterNonGst = logPrices.lastNonGst;
               vals[2] = masterNonGst;
             } else {
               throw new Error(`Net Cost Price missing: "${item.product}" ka Net Cost Price MasterStock me nahi hai!`);
