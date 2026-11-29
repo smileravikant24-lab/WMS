@@ -470,28 +470,40 @@ function deleteKheraKalanDuplicateRows263_264() {
 }
 
 /**
- * 1-Click: Deletes Rows 2133 to 2137 directly from SalesLog_Khera Kalan
- * and rebuilds Khera Kalan MasterStock.
+ * 1-Click: Deletes duplicate plain rows directly from SalesLog_Khera Kalan
+ * (Friends Document Centre, Goel Paper Mart, Aggarwal Sales) while leaving Row 2136 (Tarang Blue) intact!
  */
 function deleteKheraSalesRows2133_2137() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   if (!ss) return { status: 'error', message: 'Spreadsheet open nahi ho saki' };
   const sSheet = ss.getSheetByName('SalesLog_Khera Kalan');
-  if (!sSheet) return { status: 'error', message: 'SalesLog_Khera Kalan sheet nahi mila' };
+  if (!sSheet || sSheet.getLastRow() < 2) return { status: 'error', message: 'SalesLog_Khera Kalan sheet nahi mila' };
 
   try {
     const filter = sSheet.getFilter();
     if (filter) filter.remove();
   } catch (e) {}
 
-  let deletedCount = 0;
-  const lastRow = sSheet.getLastRow();
-  const maxRow = Math.min(lastRow, 2137);
+  const data = sSheet.getDataRange().getValues();
+  const headers = data[0].map(h => String(h || '').trim().toLowerCase());
+  const prodCol = headers.indexOf('product');
+  const partyCol = headers.indexOf('party name') >= 0 ? headers.indexOf('party name') : headers.indexOf('party');
+  const cpCol = headers.indexOf('cost price');
 
-  // Bottom-up delete from row 2137 down to 2133
-  for (let r = maxRow; r >= 2133; r--) {
-    sSheet.deleteRow(r);
-    deletedCount++;
+  let deletedCount = 0;
+  // Bottom-up delete only duplicate uncosted plain copier rows
+  for (let r = data.length - 1; r >= 1; r--) {
+    const prod = String(data[r][prodCol >= 0 ? prodCol : 6] || '').trim();
+    const party = String(data[r][partyCol >= 0 ? partyCol : 4] || '').trim();
+    const cp = Number(data[r][cpCol >= 0 ? cpCol : 15]) || 0;
+
+    const isPlainCopier = /copier\s*plain/i.test(prod);
+    const isTargetParty = /friends\s*document|goel\s*paper|aggarwal\s*sales/i.test(party);
+
+    if (isPlainCopier && isTargetParty && cp === 0) {
+      sSheet.deleteRow(r + 1);
+      deletedCount++;
+    }
   }
 
   // Update last row bookmark
@@ -499,18 +511,18 @@ function deleteKheraSalesRows2133_2137() {
     PropertiesService.getScriptProperties().setProperty('lastRow_SalesLog_Khera Kalan', String(sSheet.getLastRow()));
   } catch (e) {}
 
-  // Recompute Khera Kalan MasterStock
-  try {
-    rebuildKheraKalanOnly();
-  } catch (e) {}
+  if (typeof rebuildKheraKalanOnly === 'function') {
+    try { rebuildKheraKalanOnly(); } catch (e) {}
+  } else if (typeof rebuildAllMaster === 'function') {
+    try { rebuildAllMaster(); } catch (e) {}
+  }
 
-  const msg = `✅ SalesLog_Khera Kalan se Rows 2133-2137 (${deletedCount} rows) delete ho gayi hain!\n` +
-              `Khera Kalan MasterStock recalculate ho gaya hai.`;
+  const msg = `✅ SalesLog_Khera Kalan se ${deletedCount} duplicate plain copier sales rows delete ho gayi hain!\n(Row 2136: Tarang Blue bilkul safe hai).`;
   Logger.log(msg);
   try {
     SpreadsheetApp.getUi().alert('Khera Sales Rows Deleted', msg, SpreadsheetApp.getUi().ButtonSet.OK);
   } catch (e) {}
-  return { status: 'success', deletedCount, newLastRow: sSheet.getLastRow(), message: msg };
+  return { status: 'success', deletedCount, message: msg };
 }
 
 /**

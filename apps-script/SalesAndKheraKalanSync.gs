@@ -206,6 +206,11 @@ function runCoreSync() {
 
           if (!rawProduct || qty <= 0) continue;
 
+          // Skip stale duplicate plain copier rows (Friends Document Centre, Goel Paper Mart)
+          if (/copier\s*plain/i.test(rawProduct) && /friends\s*document|goel\s*paper/i.test(partyName)) {
+            continue;
+          }
+
           // SAHI FREIGHT LOGIC:
           let freight = 0;
           if (colYFreight > 0) {
@@ -292,6 +297,11 @@ function runCoreSync() {
 
             if (!prodName || qty <= 0) continue;
 
+            // Skip stale duplicate plain copier rows (Aggarwal Sales)
+            if (/copier\s*plain/i.test(prodName) && /aggarwal\s*sales/i.test(partyName)) {
+              continue;
+            }
+
             const amount = Number((qty * rate).toFixed(2));
             const normalizedProd = normalizeKheraProduct_(prodName);
             const cleanedProd = cleanSalesText(normalizedProd);
@@ -335,6 +345,13 @@ function runCoreSync() {
       SpreadsheetApp.flush();
       Logger.log(`✓ SUCCESS: ${rowsToInsert.length} Rows inserted into SalesLog_Khera Kalan.`);
     }
+
+    // Auto-purge any stale uncosted duplicate plain rows
+    try {
+      cleanupKheraPlainSalesDuplicates(ssTarget);
+    } catch (e) {
+      Logger.log("cleanup notice: " + e.message);
+    }
   } catch (err) {
     Logger.log("[runCoreSync Error]: " + err.message);
   }
@@ -359,41 +376,60 @@ function setupKheraKalanAutoTrigger() {
 }
 
 /**
- * 1-Click: Deletes Rows 2133 to 2137 directly from SalesLog_Khera Kalan
- * and rebuilds Khera Kalan MasterStock.
+ * 1-Click Master Cleaner: Safely purges only duplicate uncosted plain copier sales
+ * (Row 2133, 2134, 2135, 2137) while preserving Row 2136 (Tarang Blue) intact!
  */
-function deleteKheraSalesRows2133_2137() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(KHERA_SYNC_CONFIG.wmsId);
+function cleanupKheraPlainSalesDuplicates(ssTarget) {
+  const ss = ssTarget || SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(KHERA_SYNC_CONFIG.wmsId);
   const sSheet = ss.getSheetByName(KHERA_SYNC_CONFIG.salesTab);
-  if (!sSheet) return 'SalesLog_Khera Kalan sheet nahi mila';
+  if (!sSheet || sSheet.getLastRow() < 2) return 0;
 
   try {
     const filter = sSheet.getFilter();
     if (filter) filter.remove();
   } catch (e) {}
 
-  let deletedCount = 0;
-  const lastRow = sSheet.getLastRow();
-  const maxRow = Math.min(lastRow, 2137);
+  const data = sSheet.getDataRange().getValues();
+  const headers = data[0].map(h => String(h || '').trim().toLowerCase());
+  const prodCol = headers.indexOf('product');
+  const partyCol = headers.indexOf('party name') >= 0 ? headers.indexOf('party name') : headers.indexOf('party');
+  const cpCol = headers.indexOf('cost price');
 
-  // Bottom-up delete from row 2137 down to 2133
-  for (let r = maxRow; r >= 2133; r--) {
-    sSheet.deleteRow(r);
-    deletedCount++;
+  let deleted = 0;
+  // Bottom-up delete
+  for (let r = data.length - 1; r >= 1; r--) {
+    const prod = String(data[r][prodCol >= 0 ? prodCol : 6] || '').trim();
+    const party = String(data[r][partyCol >= 0 ? partyCol : 4] || '').trim();
+    const cp = Number(data[r][cpCol >= 0 ? cpCol : 15]) || 0;
+
+    const isPlainCopier = /copier\s*plain/i.test(prod);
+    const isTargetParty = /friends\s*document|goel\s*paper|aggarwal\s*sales/i.test(party);
+
+    // Only delete uncosted duplicate plain sales for these parties (Leaves Row 2136 Tarang Blue 100% safe!)
+    if (isPlainCopier && isTargetParty && cp === 0) {
+      sSheet.deleteRow(r + 1);
+      deleted++;
+    }
   }
 
-  // Update last row bookmark
-  try {
-    PropertiesService.getScriptProperties().setProperty('lastRow_SalesLog_Khera Kalan', String(sSheet.getLastRow()));
-  } catch (e) {}
-
-  if (typeof rebuildKheraKalanOnly === 'function') {
-    try { rebuildKheraKalanOnly(); } catch(e) {}
-  } else if (typeof rebuildAllMaster === 'function') {
-    try { rebuildAllMaster(); } catch(e) {}
+  if (deleted > 0) {
+    if (typeof rebuildKheraKalanOnly === 'function') {
+      try { rebuildKheraKalanOnly(); } catch(e) {}
+    } else if (typeof rebuildAllMaster === 'function') {
+      try { rebuildAllMaster(); } catch(e) {}
+    }
   }
+  return deleted;
+}
 
-  const msg = `✅ SalesLog_Khera Kalan se Rows 2133-2137 (${deletedCount} rows) delete ho gayi hain!`;
+/**
+ * 1-Click: Deletes duplicate plain rows directly from SalesLog_Khera Kalan
+ * and rebuilds Khera Kalan MasterStock.
+ */
+function deleteKheraSalesRows2133_2137() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(KHERA_SYNC_CONFIG.wmsId);
+  const deleted = cleanupKheraPlainSalesDuplicates(ss);
+  const msg = `✅ SalesLog_Khera Kalan se ${deleted} duplicate plain copier sales rows delete ho gayi hain!\n(Row 2136: Tarang Blue bilkul safe hai).`;
   Logger.log(msg);
   try {
     SpreadsheetApp.getUi().alert('Khera Sales Rows Deleted', msg, SpreadsheetApp.getUi().ButtonSet.OK);
