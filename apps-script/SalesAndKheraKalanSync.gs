@@ -10,10 +10,10 @@ var KHERA_SYNC_CONFIG = {
   stockTab: "MasterStock",
   gstSourceId: "1yq1zQy71b2X0DYU3FWeQKquWj4mBmxqF4067O-FW8RE",
   gstSheetName: "FMS",
-  gstStartRow: 1383,
+  gstStartRow: 1430, // Advanced past 28-Nov Seth Faqir Chand Karwa rows to permanently freeze 13-Nov duplicates
   nonGstSourceId: "1xnHhLGaLKASh0PTogx-8L9UEXtiRGivSgSNtKMAVQsU",
   nonGstSheetName: "FMS",
-  nonGstStartRow: 80,
+  nonGstStartRow: 120, // Advanced past 28-Nov rows to permanently freeze 13-Nov duplicates
   minSyncDate: "2026-10-01"
 };
 
@@ -206,8 +206,8 @@ function runCoreSync() {
 
           if (!rawProduct || qty <= 0) continue;
 
-          // Skip stale duplicate plain copier rows (Friends Document Centre, Goel Paper Mart)
-          if (/copier\s*plain/i.test(rawProduct) && /friends\s*document|goel\s*paper/i.test(partyName)) {
+          // Strict block on stale duplicate plain copier rows (Friends Document Centre, Goel Paper Mart)
+          if (/copier\s*plain/i.test(rawProduct) || /friends\s*document|goel\s*paper/i.test(partyName)) {
             continue;
           }
 
@@ -297,8 +297,8 @@ function runCoreSync() {
 
             if (!prodName || qty <= 0) continue;
 
-            // Skip stale duplicate plain copier rows (Aggarwal Sales)
-            if (/copier\s*plain/i.test(prodName) && /aggarwal\s*sales/i.test(partyName)) {
+            // Strict block on stale duplicate plain copier rows (Aggarwal Sales)
+            if (/copier\s*plain/i.test(prodName) || /aggarwal\s*sales/i.test(partyName)) {
               continue;
             }
 
@@ -429,10 +429,14 @@ function cleanupKheraPlainSalesDuplicates(ssTarget) {
 function deleteKheraSalesRows2133_2137() {
   const ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(KHERA_SYNC_CONFIG.wmsId);
   const deleted = cleanupKheraPlainSalesDuplicates(ss);
-  const msg = `✅ SalesLog_Khera Kalan se ${deleted} duplicate plain copier sales rows delete ho gayi hain!\n(Row 2136: Tarang Blue bilkul safe hai).`;
+  const msg = `✅ SalesLog_Khera Kalan se ${deleted} duplicate plain copier sales rows delete ho gayi hain!\n(Row 2133: Tarang Blue bilkul safe hai).`;
   Logger.log(msg);
   try {
     SpreadsheetApp.getUi().alert('Khera Sales Rows Deleted', msg, SpreadsheetApp.getUi().ButtonSet.OK);
   } catch (e) {}
   return msg;
+}
+
+function deleteKheraSalesRows2134_2137() {
+  return deleteKheraSalesRows2133_2137();
 }
