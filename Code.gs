@@ -80,6 +80,9 @@ function doGet(e) {
       case 'backfillNonGst':
         return jsonOutput(backfillMissingNonGstPrices());
 
+      case 'cleanInvalidNonGstPrices':
+        return jsonOutput(cleanInvalidNonGstPrices());
+
       case 'syncMaster':
       case 'autoUpdateMaster':
         return jsonOutput(checkAndSyncNewRows(p.forceAll === 'true'));
@@ -608,6 +611,50 @@ function getLastPurchasePriceForProduct(ss, mill, product, warehouse) {
   }
 
   return { lastNonGst, lastAny };
+}
+
+/**
+ * MasterStock me se un sabhi products ka Non-GST price (Avg_NonGST) clean / 0 karta hai
+ * jinka PurchaseLog me koi Non-GST bill type ya Non-GST rate nahi hai (jaise BILT).
+ */
+function cleanInvalidNonGstPrices() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const master = ss.getSheetByName('MasterStock');
+  if (!master || master.getLastRow() <= 1) return { status: 'error', message: 'MasterStock empty' };
+
+  const data = master.getDataRange().getValues();
+  let cleanedCount = 0;
+  const cleanedItems = [];
+
+  for (let r = 1; r < data.length; r++) {
+    const mill = String(data[r][0] || '').trim();
+    const prod = String(data[r][1] || '').trim();
+    const wh = String(data[r][2] || '').trim();
+    const currentNonGST = Number(data[r][5]) || 0;
+
+    if (currentNonGST > 0) {
+      const prices = getLastPurchasePriceForProduct(ss, mill, prod, wh);
+      // Agar log me koi Non-GST price nahi hai (lastNonGst <= 0)
+      if (prices.lastNonGst <= 0) {
+        data[r][5] = 0;
+        cleanedCount++;
+        cleanedItems.push(`${mill} - ${prod} (${wh}) [Purana Rate: ${currentNonGST} -> Reset: 0]`);
+      }
+    }
+  }
+
+  if (cleanedCount > 0) {
+    master.getRange(1, 1, data.length, data[0].length).setValues(data);
+  }
+
+  const msg = `✅ ${cleanedCount} products ke invalid Non-GST prices clean / 0 kar diye gaye!\n` +
+              `Jinka PurchaseLog me koi Non-GST bill nahi tha (jaise BILT), unka Non-GST rate 0 ho gaya hai.`;
+  Logger.log(msg + '\n' + cleanedItems.join('\n'));
+  try {
+    SpreadsheetApp.getUi().alert('Price Clean Complete', msg, SpreadsheetApp.getUi().ButtonSet.OK);
+  } catch (e) {}
+
+  return { status: 'success', cleanedCount, cleanedItems, message: msg };
 }
 
 /**
