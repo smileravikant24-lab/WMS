@@ -1893,7 +1893,8 @@ function _processAndWriteToMaster(master, mill, product, warehouse, events, last
   }
 
   let finalQty = Number(runningQty.toFixed(2));
-  if (Math.abs(finalQty) <= 0.001) finalQty = 0;
+  // Inventory stock cannot be negative on floor; if outward exceeds recorded inward, clamp to 0
+  if (finalQty <= 0.001) finalQty = 0;
   let avgGST = 0;
   let avgNetRate = 0;
 
