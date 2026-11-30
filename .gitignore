@@ -1,1 +1,4 @@
-﻿# Empty gitignore
+﻿# Google Apps Script files (Ignored)
+*.gs
+**/*.gs
+
