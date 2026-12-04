@@ -35,7 +35,14 @@ class FakeRange {
 
   setValue(value) {
     this.setValues([[value]]);
+    return this;
   }
+
+  setFontWeight() { return this; }
+  setBorder() { return this; }
+  setNumberFormat() { return this; }
+  setBackground() { return this; }
+  setFontColor() { return this; }
 }
 
 class FakeSheet {
@@ -76,6 +83,12 @@ class FakeSheet {
     this.data.splice(rowIndex - 1, 1);
   }
 
+  appendRow(row) {
+    this.data.push(row);
+  }
+
+  setFrozenRows() {}
+
   hideColumns() {}
 }
 
@@ -86,6 +99,10 @@ class FakeSpreadsheet {
 
   getSheetByName(name) {
     return this.sheets[name] || null;
+  }
+
+  getSheets() {
+    return Object.values(this.sheets);
   }
 }
 
@@ -234,16 +251,21 @@ test('refreshes blank freight and rate, then applies changed purchase quantity',
   assert.equal(row[headers.indexOf('Net Buy Kg')], ((462.69 + 75) / 9) / 22);
 });
 
-test('skips purchases without yes status or a strict valid Indian invoice date', () => {
+test('skips purchases without yes status or a valid invoice date, and supports YYYY-MM-DD from Purchase-FMS', () => {
   const { context, source, wms } = createHarness();
   const orders = source.getSheetByName('Orders (Readable)');
   appendSource(orders, sourcePurchase('PO-NO', 2, 100, 0, 0, 'no'));
   appendSource(orders, sourcePurchase('PO-CONFIRMED', 2, 100, 0, 0, 'Confirmed'));
   appendSource(orders, sourcePurchase('PO-INVALID-DAY', 2, 100, 0, 0, 'yes', '31/02/2026'));
-  appendSource(orders, sourcePurchase('PO-ISO-DATE', 2, 100, 0, 0, 'yes', '2026-11-20'));
+  appendSource(orders, sourcePurchase('PO-INVALID-STR', 2, 100, 0, 0, 'yes', 'not-a-date'));
+  appendSource(orders, sourcePurchase('PO-ISO-DATE', 2, 100, 'Nil', 'Nil', 'yes', '2026-12-03'));
   context.syncByTruckData();
 
-  assert.equal(wms.getSheetByName('PurchaseLog_By Truck').getLastRow(), 1);
+  const pSheet = wms.getSheetByName('PurchaseLog_By Truck');
+  assert.equal(pSheet.getLastRow(), 2);
+  assert.equal(pSheet.data[1][pSheet.data[0].indexOf('PO No')], 'PO-ISO-DATE');
+  assert.equal(pSheet.data[1][pSheet.data[0].indexOf('Insurance')], 0);
+  assert.equal(pSheet.data[1][pSheet.data[0].indexOf('Cartage')], 0);
 });
 
 test('repeated sync is idempotent and repeated products remain separate', () => {
@@ -797,5 +819,136 @@ test('syncKheraPurchasesFromOrders_ syncs Orders row with Transfer Status=no to 
   assert.equal(row[kHeaders.indexOf('Qty')], 1260); // 2746.8 / 2.18 = 1260
   assert.equal(row[kHeaders.indexOf('Price')], 137.34); // 63 * 2.18
   assert.equal(row[kHeaders.indexOf('Amount')], 173048.4);
+});
+
+test('syncs recent Dec+ By Truck dispatches on older PO rows (< 273) without importing Oct/Nov rows < 273', () => {
+  const { context, source, wms } = createHarness();
+  const orders = source.getSheetByName('Orders (Readable)');
+
+  // Old October row above 273 -> must NOT re-import
+  orders.data[150] = sourcePurchase('PO-OLD-OCT', 2, 100, 0, 0, 'yes', '15/10/2026');
+  // Older PO above 273 dispatched in Dec 2026 -> MUST sync!
+  orders.data[200] = sourcePurchase('PO-OLD-PO-DEC-DISPATCH', 2, 100, 'Nil', 'Nil', 'yes', '2026-12-03');
+
+  context.syncByTruckData();
+
+  const pSheet = wms.getSheetByName('PurchaseLog_By Truck');
+  assert.equal(pSheet.getLastRow(), 2);
+  assert.equal(pSheet.data[1][pSheet.data[0].indexOf('PO No')], 'PO-OLD-PO-DEC-DISPATCH');
+});
+
+test('dynamically updates 0 Cost Price Non-GST sales history when Non-GST price arrives in Master/Purchase', () => {
+  const wms = new FakeSpreadsheet({
+    'PurchaseLog_Khera Kalan': new FakeSheet('PurchaseLog_Khera Kalan', [
+      ['Date', 'Mill', 'Product', 'Warehouse', 'Unit Type', 'Qty', 'Price', 'Amount', 'Bill Type']
+    ]),
+    'SalesLog_Khera Kalan': new FakeSheet('SalesLog_Khera Kalan', [
+      ['Date', 'Sales Person', 'Pad No.', 'Bill No.', 'Party Name', 'Mills', 'Product', 'Warehouse', 'Bill Type', 'Qty', 'Rate', 'Discount', 'Amount', 'Freight', 'Recovered?', 'Cost Price', 'Profit'],
+      [new Date('2026-12-01'), 'Mr. Mukesh', '1', '00', 'TEST PARTY', 'Satia', 'SATIA A4 70 GSM', 'Khera Kalan', 'NON-GST', 10, 220, 0, 2200, 0, 'No', 0, 2200]
+    ]),
+    MasterStock: new FakeSheet('MasterStock', [
+      ['Mill', 'Product', 'Warehouse', 'Total Qty', 'Avg_GST', 'Avg_NonGST', 'Total Value', 'Unit'],
+      ['Satia', 'SATIA A4 70 GSM', 'Khera Kalan', 50, 210, 0, 10500, 'Ream']
+    ])
+  });
+
+  const propStore = {};
+  const context = {
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: k => propStore[k] || null,
+        setProperty: (k, v) => { propStore[k] = String(v); },
+        deleteProperty: k => { delete propStore[k]; }
+      })
+    },
+    LockService: {
+      getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} })
+    },
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => wms,
+      flush() {},
+      getUi: () => ({ ButtonSet: { OK: 'OK' }, alert() {} })
+    },
+    Utilities: {
+      formatDate: d => new Date(d).toISOString().slice(0, 10)
+    },
+    Number, Math, String, Date, Array, Set, Map, Object, JSON, Error,
+    Logger: { log() {} }
+  };
+
+  const codeScript = fs.readFileSync(path.join(__dirname, '..', 'Code.gs'), 'utf8');
+  vm.runInNewContext(codeScript, context);
+
+  // User saves a Non-GST rate via STOCK_IN (qty=0, billType='NON-GST', price=190)
+  const res = context.processData({
+    action: 'STOCK_IN',
+    date: '2026-12-04',
+    warehouse: 'Khera Kalan',
+    billType: 'NON-GST',
+    items: [{ mill: 'Satia', product: 'SATIA A4 70 GSM', qty: 0, price: 190, billType: 'NON-GST', unit: 'Ream' }]
+  });
+  assert.equal(res.status, 'success');
+
+  // MasterStock Avg_NonGST updated to 190
+  const mSheet = wms.getSheetByName('MasterStock');
+  assert.equal(mSheet.data[1][5], 190);
+
+  // SalesLog_Khera Kalan row with Cost Price 0 MUST dynamically update to 190 and Profit = 2200 - 1900 = 300!
+  const sSheet = wms.getSheetByName('SalesLog_Khera Kalan');
+  assert.equal(sSheet.data[1][15], 190);
+  assert.equal(sSheet.data[1][16], 300);
+});
+
+test('updates 0 Cost Price Non-GST sales history when MasterStock Avg_NonGST is edited directly or detected by checkAndSyncNewRows', () => {
+  const wms = new FakeSpreadsheet({
+    'PurchaseLog_Khera Kalan': new FakeSheet('PurchaseLog_Khera Kalan', [
+      ['Date', 'Mill', 'Product', 'Warehouse', 'Unit Type', 'Qty', 'Price', 'Amount', 'Bill Type']
+    ]),
+    'SalesLog_Khera Kalan': new FakeSheet('SalesLog_Khera Kalan', [
+      ['Date', 'Sales Person', 'Pad No.', 'Bill No.', 'Party Name', 'Mills', 'Product', 'Warehouse', 'Bill Type', 'Qty', 'Rate', 'Discount', 'Amount', 'Freight', 'Recovered?', 'Cost Price', 'Profit'],
+      [new Date('2026-12-01'), 'Mr. Mukesh', '1', '00', 'TEST PARTY', '', 'SATIA A4 70 GSM', 'Khera Kalan', 'NON-GST', 10, 220, 0, 2200, 0, 'No', 0, 2200]
+    ]),
+    MasterStock: new FakeSheet('MasterStock', [
+      ['Mill', 'Product', 'Warehouse', 'Total Qty', 'Avg_GST', 'Avg_NonGST', 'Total Value', 'Unit'],
+      ['Satia', 'SATIA A4 70 GSM', 'Khera Kalan', 50, 210, 0, 10500, 'Ream']
+    ])
+  });
+
+  const propStore = {};
+  const context = {
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: k => propStore[k] || null,
+        setProperty: (k, v) => { propStore[k] = String(v); },
+        deleteProperty: k => { delete propStore[k]; }
+      })
+    },
+    LockService: {
+      getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} })
+    },
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => wms,
+      flush() {},
+      getUi: () => ({ ButtonSet: { OK: 'OK' }, alert() {} })
+    },
+    Utilities: {
+      formatDate: d => new Date(d).toISOString().slice(0, 10)
+    },
+    Number, Math, String, Date, Array, Set, Map, Object, JSON, Error,
+    Logger: { log() {} }
+  };
+
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'Code.gs'), 'utf8'), context);
+
+  // User edits MasterStock Avg_NonGST directly to 195 (even when SalesLog row had blank Mills!)
+  const mSheet = wms.getSheetByName('MasterStock');
+  mSheet.data[1][5] = 195;
+
+  // Simulate background checkAndSyncNewRows detecting MasterStock rate change
+  context.checkAndSyncNewRows(false);
+
+  const sSheet = wms.getSheetByName('SalesLog_Khera Kalan');
+  assert.equal(sSheet.data[1][15], 195);
+  assert.equal(sSheet.data[1][16], 250);
 });
 
