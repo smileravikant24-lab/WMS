@@ -1123,3 +1123,60 @@ test('syncKheraPurchasesFromOrders_ is idempotent for 01/11/2026 BILT rows and c
   assert.equal(kSheet.data[1][0].getDate(), 1);
 });
 
+test('resolves variant product names ((B)/(S)/WHITE), blank Mills, and cross-warehouse MasterStock fallback for Non-GST 0 Cost Prices', () => {
+  const wms = new FakeSpreadsheet({
+    'PurchaseLog_Khera Kalan': new FakeSheet('PurchaseLog_Khera Kalan', [
+      ['Date', 'Mill', 'Product', 'Warehouse', 'Unit Type', 'Qty', 'Price', 'Amount', 'Bill Type']
+    ]),
+    'SalesLog_Khera Kalan': new FakeSheet('SalesLog_Khera Kalan', [
+      ['Date', 'Sales Person', 'Pad No.', 'Bill No.', 'Party Name', 'Mills', 'Product', 'Warehouse', 'Bill Type', 'Qty', 'Rate', 'Discount', 'Amount', 'Freight', 'Recovered?', 'Cost Price', 'Profit'],
+      [new Date('2026-11-25'), 'Mr. Mukesh Shukla', '', '', 'Bansal Stationers', '', 'REFLECTION A4 70 GSM', 'Khera Kalan', 'NON-GST', 100, 196, 0, 19600, 0, 'No', 0, 19600],
+      [new Date('2026-11-27'), 'Mr. Pawan Negi', '', '', 'Om Sai Photo Copier', '', 'REFLECTION A3 70 GSM', 'Khera Kalan', 'NON-GST', 25, 421, 0, 10525, 0, 'No', 0, 10525],
+      [new Date('2026-12-02'), 'Mr. Mukesh Shukla', '', '', 'Bansal Stationers', 'Andhra', 'REFLECTION A4 70 GSM (B)', 'Khera Kalan', 'NON-GST', 1100, 200.8, 0, 220880, 0, 'No', 0, 220880]
+    ]),
+    ProductMaster: new FakeSheet('ProductMaster', [
+      ['S.No', 'Category', 'Product Name'],
+      [1, 'Andhra', 'REFLECTION WHITE A4 70 GSM (S)'],
+      [2, 'Andhra', 'REFLECTION A3 70 GSM (B)']
+    ]),
+    MasterStock: new FakeSheet('MasterStock', [
+      ['Mill', 'Product', 'Warehouse', 'Total Qty', 'Avg_GST', 'Avg_NonGST', 'Total Value', 'Unit'],
+      ['Andhra', 'REFLECTION WHITE A4 70 GSM (S)', 'Khera Kalan', 500, 166.19, 0, 83095, 'Ream'],
+      ['Andhra', 'REFLECTION A3 70 GSM (B)', 'Mukherjee Nagar', 50, 350, 0, 17500, 'Ream']
+    ])
+  });
+
+  const propStore = {};
+  const context = {
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: k => propStore[k] || null,
+        setProperty: (k, v) => { propStore[k] = String(v); },
+        deleteProperty: k => { delete propStore[k]; }
+      })
+    },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
+    SpreadsheetApp: { getActiveSpreadsheet: () => wms, flush() {}, toast() {}, getUi: () => ({ ButtonSet: { OK: 'OK' }, alert() {} }) },
+    Utilities: { formatDate: d => new Date(d).toISOString().slice(0, 10) },
+    Number, Math, String, Date, Array, Set, Map, Object, JSON, Error, Logger: { log() {} }
+  };
+
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'Code.gs'), 'utf8'), context);
+  context.recalcSalesLogProfit(wms, null, null, 'Khera Kalan');
+
+  const sSheet = wms.getSheetByName('SalesLog_Khera Kalan');
+  // Row 1 (REFLECTION A4 70 GSM -> matches REFLECTION WHITE A4 70 GSM (S) @ 166.19 * 1.09 = 181.15, Mill = Andhra)
+  assert.equal(sSheet.data[1][5], 'Andhra');
+  assert.equal(sSheet.data[1][15], 181.15);
+  assert.equal(sSheet.data[1][16], Number((19600 - 100 * 181.15).toFixed(2)));
+
+  // Row 2 (REFLECTION A3 70 GSM -> cross-WH fallback REFLECTION A3 70 GSM (B) @ 350 * 1.09 = 381.5, Mill = Andhra)
+  assert.equal(sSheet.data[2][5], 'Andhra');
+  assert.equal(sSheet.data[2][15], 381.5);
+  assert.equal(sSheet.data[2][16], Number((10525 - 25 * 381.5).toFixed(2)));
+
+  // Row 3 (REFLECTION A4 70 GSM (B) -> variant matches REFLECTION WHITE A4 70 GSM (S) @ 181.15)
+  assert.equal(sSheet.data[3][15], 181.15);
+  assert.equal(sSheet.data[3][16], Number((220880 - 1100 * 181.15).toFixed(2)));
+});
+
