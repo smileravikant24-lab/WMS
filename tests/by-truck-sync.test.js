@@ -101,6 +101,12 @@ class FakeSpreadsheet {
     return this.sheets[name] || null;
   }
 
+  insertSheet(name) {
+    const sheet = new FakeSheet(name, []);
+    this.sheets[name] = sheet;
+    return sheet;
+  }
+
   getSheets() {
     return Object.values(this.sheets);
   }
@@ -950,5 +956,101 @@ test('updates 0 Cost Price Non-GST sales history when MasterStock Avg_NonGST is 
   const sSheet = wms.getSheetByName('SalesLog_Khera Kalan');
   assert.equal(sSheet.data[1][15], 195);
   assert.equal(sSheet.data[1][16], 250);
+});
+
+test('automatically sets Non-GST cost = GST buy price + 9%, keeps last price at 0 stock, updates on new price, and updates Sales History', () => {
+  const wms = new FakeSpreadsheet({
+    'PurchaseLog_Khera Kalan': new FakeSheet('PurchaseLog_Khera Kalan', [
+      ['Date', 'Mill', 'Product', 'Warehouse', 'Unit Type', 'Qty', 'Price', 'Amount', 'Bill Type']
+    ]),
+    'SalesLog_Khera Kalan': new FakeSheet('SalesLog_Khera Kalan', [
+      ['Date', 'Sales Person', 'Pad No.', 'Bill No.', 'Party Name', 'Mills', 'Product', 'Warehouse', 'Bill Type', 'Qty', 'Rate', 'Discount', 'Amount', 'Freight', 'Recovered?', 'Cost Price', 'Profit'],
+      [new Date('2026-12-01'), 'Mr. Mukesh', '1', '00', 'PARTY A', 'BILT', 'BILT WHITE COPIER A4 75 GSM', 'Khera Kalan', 'NON-GST', 10, 250, 0, 2500, 0, 'No', 0, 2500]
+    ]),
+    MasterStock: new FakeSheet('MasterStock', [
+      ['Mill', 'Product', 'Warehouse', 'Total Qty', 'Avg_GST', 'Avg_NonGST', 'Total Value', 'Unit']
+    ])
+  });
+
+  const propStore = {};
+  const context = {
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: k => propStore[k] || null,
+        setProperty: (k, v) => { propStore[k] = String(v); },
+        deleteProperty: k => { delete propStore[k]; }
+      })
+    },
+    LockService: {
+      getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} })
+    },
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => wms,
+      flush() {},
+      toast() {},
+      getUi: () => ({ ButtonSet: { OK: 'OK' }, alert() {} })
+    },
+    Utilities: {
+      formatDate: d => new Date(d).toISOString().slice(0, 10)
+    },
+    Number, Math, String, Date, Array, Set, Map, Object, JSON, Error,
+    Logger: { log() {} }
+  };
+
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'Code.gs'), 'utf8'), context);
+
+  // 1. GST Purchase of 20 reams @ 200 -> Avg_GST = 200, Avg_NonGST = 200 * 1.09 = 218
+  const resIn1 = context.processData({
+    action: 'STOCK_IN',
+    date: '2026-12-02',
+    warehouse: 'Khera Kalan',
+    billType: 'GST',
+    items: [{ mill: 'BILT', product: 'BILT WHITE COPIER A4 75 GSM', qty: 20, price: 200, billType: 'GST', unit: 'Ream' }]
+  });
+  assert.equal(resIn1.status, 'success');
+
+  const mSheet = wms.getSheetByName('MasterStock');
+  const sSheet = wms.getSheetByName('SalesLog_Khera Kalan');
+  assert.equal(mSheet.data[1][3], 10);  // 20 inward - 10 prior sale
+  assert.equal(mSheet.data[1][4], 200); // Avg_GST
+  assert.equal(mSheet.data[1][5], 218); // Avg_NonGST = 200 + 9% = 218
+  // Existing 0 Cost Price Non-GST sales row automatically updated to 218, Profit = 2500 - 2180 = 320!
+  assert.equal(sSheet.data[1][15], 218);
+  assert.equal(sSheet.data[1][16], 320);
+
+  // 2. Sell remaining 10 reams (Total Qty drops to 0) -> Last GST (200) and Non-GST (218) MUST stay frozen!
+  const resOut = context.processData({
+    action: 'STOCK_OUT',
+    date: '2026-12-03',
+    warehouse: 'Khera Kalan',
+    padNo: '2',
+    billNo: '00',
+    partyName: 'PARTY B',
+    salesPerson: 'Mr. Mukesh',
+    items: [{ mill: 'BILT', product: 'BILT WHITE COPIER A4 75 GSM', qty: 10, price: 260, billType: 'NON-GST' }]
+  });
+  assert.equal(resOut.status, 'success');
+  assert.equal(mSheet.data[1][3], 0);
+  assert.equal(mSheet.data[1][4], 200); // Kept frozen at 200
+  assert.equal(mSheet.data[1][5], 218); // Kept frozen at 218
+  assert.equal(sSheet.data[2][15], 218); // New Non-GST sale got 218
+
+  // 3. New GST purchase arrives @ 300 -> Master updates to 300 GST & 327 Non-GST (300 + 9%)
+  context.processData({
+    action: 'STOCK_IN',
+    date: '2026-12-04',
+    warehouse: 'Khera Kalan',
+    billType: 'GST',
+    items: [{ mill: 'BILT', product: 'BILT WHITE COPIER A4 75 GSM', qty: 10, price: 300, billType: 'GST', unit: 'Ream' }]
+  });
+  assert.equal(mSheet.data[1][4], 300);
+  assert.equal(mSheet.data[1][5], 327);
+
+  // 4. applyNinePercentNonGstSystem() updates ALL Non-GST sales history with calculated +9% cost price
+  sSheet.data[1][15] = 0; // simulate uncosted history row
+  const resApply = context.applyNinePercentNonGstSystem();
+  assert.equal(resApply.status, 'success');
+  assert.equal(sSheet.data[1][15], 327);
+  assert.equal(sSheet.data[2][15], 327);
 });
 

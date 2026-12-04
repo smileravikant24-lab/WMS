@@ -967,20 +967,25 @@
 
             const itemStats = useMemo(() => {
                 if (!formData.product || !formData.warehouse) return { qty: 0, avgGST: 0, avgNetRate: 0 };
+                const withDerivedNet = (item) => {
+                    const gst = Number(item.avgGST) || 0;
+                    const net = Number(item.avgNetRate) || 0;
+                    return { ...item, avgNetRate: net > 0 ? net : (gst > 0 ? Number((gst * 1.09).toFixed(2)) : 0) };
+                };
                 // 1) Match warehouse + product + mill
                 const match1 = dashData.items.find(i => 
                     ciEquals(i.warehouse, formData.warehouse) &&
                     ciEquals(i.product, formData.product) &&
                     millMatches(i.mill, formData.mill)
                 );
-                if (match1) return { ...match1, avgNetRate: match1.avgNetRate || 0 };
+                if (match1) return withDerivedNet(match1);
 
                 // 2) Match warehouse + product (in case mill name in MasterStock differs slightly e.g. Satia vs Satia Industries)
                 const match2 = dashData.items.find(i => 
                     ciEquals(i.warehouse, formData.warehouse) &&
                     ciEquals(i.product, formData.product)
                 );
-                if (match2) return { ...match2, avgNetRate: match2.avgNetRate || 0 };
+                if (match2) return withDerivedNet(match2);
 
                 return { qty: 0, avgGST: 0, avgNetRate: 0 };
             }, [formData.product, formData.warehouse, formData.mill, dashData.items]);
