@@ -110,6 +110,8 @@ class FakeSpreadsheet {
   getSheets() {
     return Object.values(this.sheets);
   }
+
+  toast() {}
 }
 
 const purchaseHeaders = [
@@ -1052,5 +1054,72 @@ test('automatically sets Non-GST cost = GST buy price + 9%, keeps last price at 
   assert.equal(resApply.status, 'success');
   assert.equal(sSheet.data[1][15], 327);
   assert.equal(sSheet.data[2][15], 327);
+});
+
+test('syncKheraPurchasesFromOrders_ is idempotent for 01/11/2026 BILT rows and cleanRepeatedKheraBiltDuplicates removes US-flipped duplicates', () => {
+  const { context, source, wms } = createHarness();
+  const orders = source.getSheetByName('Orders (Readable)');
+  const weights = wms.getSheetByName('ProductWeights');
+  weights.data.push(['BILT WHITE COPIER A4 70 GSM', 2.18]);
+  weights.data.push(['BILT WHITE COPIER A4 75 GSM', 2.34]);
+
+  const kheraPurchaseHeaders = [
+    'Date', 'Mill', 'Product', 'Warehouse', 'Unit Type', 'Qty', 'Price', 'Amount', 'Bill Type', 'Qty (KG)'
+  ];
+  wms.sheets['PurchaseLog_Khera Kalan'] = new FakeSheet('PurchaseLog_Khera Kalan', [kheraPurchaseHeaders]);
+
+  // Simulate Orders (Readable) rows with 01/11/2026 (Transfer Status = no) + 1 pending blank Transfer Status row
+  appendSource(orders, paddedRow(30, {
+    0: 'PO-BILT-70', 3: 'BILT WHITE COPIER A4 70 GSM', 6: 63, 7: 2746.8, 22: '01/11/2026 13:51', 25: 'no'
+  }));
+  appendSource(orders, paddedRow(30, {
+    0: 'PO-PENDING', 3: 'BILT WHITE COPIER A4 75 GSM', 6: 63, 7: 12308.4, 22: '01/11/2026 13:51', 25: ''
+  }));
+
+  context.syncByTruckData();
+  context.syncByTruckData();
+  context.syncByTruckData();
+
+  const kSheet = wms.getSheetByName('PurchaseLog_Khera Kalan');
+  // Must only have 1 row (no duplicates, and blank Transfer Status skipped!) and Date must be Nov 1 2026 Date object
+  assert.equal(kSheet.getLastRow(), 2);
+  assert.equal(Object.prototype.toString.call(kSheet.data[1][0]), '[object Date]');
+  assert.equal(kSheet.data[1][0].getMonth(), 10); // November
+  assert.equal(kSheet.data[1][0].getDate(), 1);
+
+  // Now simulate existing US-locale-flipped 11/01/2026 duplicates already present in sheet
+  kSheet.data = [
+    kheraPurchaseHeaders,
+    [new Date(2026, 0, 11), 'BILT', 'BILT WHITE COPIER A4 70 GSM', 'Khera Kalan', 'Ream', 1260, 137.34, 173048.4, 'GST', 2746.8],
+    [new Date(2026, 0, 11), 'BILT', 'BILT WHITE COPIER A4 70 GSM', 'Khera Kalan', 'Ream', 1260, 137.34, 173048.4, 'GST', 2746.8],
+    [new Date(2026, 0, 11), 'BILT', 'BILT WHITE COPIER A4 70 GSM', 'Khera Kalan', 'Ream', 1260, 137.34, 173048.4, 'GST', 2746.8]
+  ];
+  // Running syncByTruckData must NOT add a 4th duplicate even when sheet has Jan 11 flipped date!
+  context.syncByTruckData();
+  assert.equal(kSheet.getLastRow(), 4);
+
+  // Running cleanRepeatedKheraBiltDuplicates in Code.gs cleans down to 1 row & fixes date back to Nov 1 2026!
+  const propStore = {};
+  const codeContext = {
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: k => propStore[k] || null,
+        setProperty: (k, v) => { propStore[k] = String(v); },
+        deleteProperty: k => { delete propStore[k]; }
+      })
+    },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
+    SpreadsheetApp: { getActiveSpreadsheet: () => wms, flush() {}, toast() {}, getUi: () => ({ ButtonSet: { OK: 'OK' }, alert() {} }) },
+    Utilities: { formatDate: d => new Date(d).toISOString().slice(0, 10) },
+    Number, Math, String, Date, Array, Set, Map, Object, JSON, Error, Logger: { log() {} }
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'Code.gs'), 'utf8'), codeContext);
+
+  const cleanRes = codeContext.cleanRepeatedKheraBiltDuplicates();
+  assert.equal(cleanRes.status, 'success');
+  assert.equal(cleanRes.deletedCount, 2);
+  assert.equal(kSheet.getLastRow(), 2);
+  assert.equal(kSheet.data[1][0].getMonth(), 10);
+  assert.equal(kSheet.data[1][0].getDate(), 1);
 });
 
