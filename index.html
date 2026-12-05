@@ -2232,7 +2232,6 @@
                                                 <table className="w-full text-left text-[10px] font-bold uppercase">
                                                     <thead className="bg-slate-50 text-slate-400 font-black">
                                                         <tr>
-                                                            {modifySheet === 'SalesLog' && <th className="p-4 whitespace-nowrap">Transaction</th>}
                                                             {modifyResultColumns.map(h => <th key={h} className="p-4 whitespace-nowrap">{h}</th>)}
                                                             <th className="p-4 text-center sticky right-0 bg-slate-50">Actions</th>
                                                         </tr>
@@ -2246,17 +2245,6 @@
                                                             const groupColorClass = isGrouped ? groupColors[grpInfo.groupIdx % groupColors.length] : '';
                                                             return (
                                                                 <tr key={i} className={`transition ${isEditing ? 'bg-amber-50' : isGrouped ? `hover:brightness-95 border-l-4 ${groupColorClass}` : 'hover:bg-blue-50'}`}>
-                                                                    {modifySheet === 'SalesLog' && (
-                                                                        <td className="p-3 whitespace-nowrap">
-                                                                            {isGrouped ? (
-                                                                                <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[9px] font-black bg-white border-2 border-current" title="Ek hi sale ka split — alag cost-price batches se">
-                                                                                    🔗 Split {grpInfo.part}/{grpInfo.total}
-                                                                                </span>
-                                                                            ) : (
-                                                                                <span className="text-slate-300">—</span>
-                                                                            )}
-                                                                        </td>
-                                                                    )}
                                                                     {modifyResultColumns.map((key, j) => {
                                                                         const hasField = Object.prototype.hasOwnProperty.call(row, key);
                                                                         const val = row[key];

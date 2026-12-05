@@ -2,3 +2,7 @@
 *.gs
 **/*.gs
 
+# Local test folder
+test/
+tests/
+
