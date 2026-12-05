@@ -839,7 +839,7 @@
                             try { parsedData = JSON.parse(res).filter(r => isMukherjeeLogRow(r, baseSheetName)); } catch(e) {}
                             if (!parsedData || parsedData.length === 0) Toast.fire({ icon: 'info', title: 'No entries for today!' });
                             setLogModal({
-                                show: true, title: "Today's MN " + type, data: parsedData || [],
+                                show: true, title: "Today's Mukherjee Nagar " + type, data: parsedData || [],
                                 refreshQuery: { kind: 'today', sheet: baseSheetName }
                             }); setBtn(btnKey, false);
                         })
@@ -1045,12 +1045,12 @@
                 }
                 if (ciEquals(formData.warehouse, 'Mukherjee Nagar') && ciEquals(formData.toWarehouse, 'Khera Kalan')) {
                     const finalRate = Number(Math.max(0.01, baseRate - KHERA_MN_TRANSFER_DIFF).toFixed(2));
-                    return { baseRate, finalRate, diff: -KHERA_MN_TRANSFER_DIFF, label: `MN ₹${n2(baseRate, true)} − ₹1.50 = ₹${n2(finalRate, true)}` };
+                    return { baseRate, finalRate, diff: -KHERA_MN_TRANSFER_DIFF, label: `Mukherjee Nagar ₹${n2(baseRate, true)} − ₹1.50 = ₹${n2(finalRate, true)}` };
                 }
                 return { baseRate, finalRate: Number(baseRate.toFixed(2)), diff: 0, label: `Source Avg ₹${n2(baseRate, true)}` };
             }, [activeTab, formData.product, formData.warehouse, formData.toWarehouse, itemStats]);
 
-            // Auto-fill price for Stock Out & Transfer (±₹1.50 Khera ↔ MN)
+            // Auto-fill price for Stock Out & Transfer (±₹1.50 Khera Kalan ↔ Mukherjee Nagar)
             useEffect(() => {
                 if (!formData.product || !formData.warehouse) return;
                 if (activeTab === 'out') {
@@ -1061,32 +1061,12 @@
                 }
             }, [formData.product, formData.billType, formData.warehouse, formData.toWarehouse, activeTab, transferPricingPreview]);
 
-            const saveNetRateToMaster = (mill, product, warehouse, netRate) => {
-                if (typeof google === 'undefined') return;
-                const payload = { action: 'STOCK_IN', date: formData.date, warehouse: warehouse, billType: 'NON-GST', items: [{ mill, product, qty: 0, price: netRate, billType: 'NON-GST', unit: 'Ream' }] };
-                google.script.run
-                    .withSuccessHandler(() => {
-                        Toast.fire({ icon: 'success', title: '✅ Net Rate Master me save ho gaya!' });
-                        setDashData(prev => ({
-                            ...prev,
-                            items: prev.items.map(i => {
-                                if (ciEquals(i.warehouse, warehouse) && ciEquals(i.product, product) && millMatches(i.mill, mill)) {
-                                    return { ...i, avgNetRate: netRate };
-                                }
-                                return i;
-                            })
-                        }));
-                    })
-                    .withFailureHandler(err => Toast.fire({ icon: 'error', title: err.message }))
-                    .processData(JSON.stringify(payload));
-            };
-
             // ── Add item to order list ───────────────────────────────────────────
             const addItemToList = () => {
                 if (!formData.product) return Toast.fire({ icon: 'warning', title: 'Select product!' });
                 if (!formData.qty || Number(formData.qty) <= 0) return Toast.fire({ icon: 'error', title: 'Sahi Quantity bhariye!' });
 
-                // Transfer: rate is computed automatically on server (±₹1.50 Khera ↔ MN)
+                // Transfer: rate is computed automatically on server (±₹1.50 Khera Kalan ↔ Mukherjee Nagar)
                 if (activeTab === 'transfer') {
                     const autoRate = transferPricingPreview ? transferPricingPreview.finalRate : (Number(formData.price) || 0);
                     const newItem = { ...formData, id: Date.now(), total: 0, billType: 'GST', price: autoRate > 0 ? String(autoRate) : '', rate: autoRate };
@@ -1105,62 +1085,6 @@
                         title: isNetMode ? 'Net Rate Missing!' : 'Price/Rate Missing!',
                         text: `⚠️ ${formData.product} ka ${isNetMode ? 'Net Rate' : 'Rate'} bharna zaroori hai! Bina price ke item add nahi ho sakta.`
                     });
-                }
-
-                // NET mode (Stock Out NON-GST) - Check Net Cost Price
-                if (isNetMode && activeTab === 'out') {
-                    const salePrice = enteredPrice;
-                    const existingCostPrice = Number(itemStats.avgNetRate) || 0;
-                    if (existingCostPrice === 0) {
-                        Swal.fire({
-                            title: '💰 Net Cost Price Missing in Master!',
-                            html: `<div style="text-align:left;font-size:13px;margin-bottom:12px;color:#444">
-                                <b style="color:#1a5c2a;font-size:15px">${formData.mill} — ${formData.product}</b><br><br>
-                                <div style="background:#fef3c7;border:1px solid #f59e0b;padding:10px;border-radius:10px;margin-bottom:10px;color:#92400e;font-size:12px">
-                                    ⚠️ <b>Is product ka Net Cost Price Master me saved nahi hai!</b><br>
-                                    Bina Net Price save kiye entry save nahi hogi. Pehle is item ka Net Cost Price daal kar save karein:
-                                </div>
-                                <div style="display:flex;justify-content:space-between;background:#f0fdf4;padding:8px 12px;border-radius:8px;margin-bottom:8px">
-                                    <span style="color:#666">Sale Price:</span><b style="color:#16a34a;font-size:15px">₹${salePrice}</b>
-                                </div>
-                            </div>
-                            <input id="swal-cost-price" class="swal2-input" type="number" step="0.01" placeholder="Net Cost Price (₹)" min="1" style="font-size:18px;font-weight:800;text-align:center;border:2px solid #d97706">`,
-                            confirmButtonText: '💾 Save Cost & Add Item',
-                            confirmButtonColor: '#16a34a',
-                            showCancelButton: true,
-                            cancelButtonText: '✕ Cancel',
-                            cancelButtonColor: '#dc2626',
-                            allowOutsideClick: false,
-                            allowEscapeKey: false,
-                            focusConfirm: false,
-                            background: '#fffbeb',
-                            preConfirm: () => {
-                                const val = Number(document.getElementById('swal-cost-price').value);
-                                if (!val || val <= 0) {
-                                    Swal.showValidationMessage('Cost Price daalna compulsory hai!');
-                                    return false;
-                                }
-                                return val;
-                            }
-                        }).then(result => {
-                            if (!result.isConfirmed || !result.value) {
-                                return Swal.fire({
-                                    icon: 'warning',
-                                    title: 'Entry Cancelled',
-                                    text: '⚠️ Bina Net Cost Price save kiye yeh item add nahi kiya ja sakta!'
-                                });
-                            }
-                            const costVal = Number(result.value);
-                            saveNetRateToMaster(formData.mill, formData.product, formData.warehouse, costVal);
-                            const total = (Number(formData.qty) || 0) * salePrice;
-                            const newItem = { ...formData, id: Date.now(), total, billType: 'NON-GST', rate: formData.price, costPrice: costVal };
-                            setOrderItems(prev => [...prev, newItem]);
-                            setFormData({ ...formData, product: '', mill: '', price: '', qty: '', discount: '0', insurance: '0', cartage: '0', loading: '0' });
-                            setSearchQuery('');
-                            Toast.fire({ icon: 'success', title: '🟡 Added + Net Cost Saved!' });
-                        });
-                        return;
-                    }
                 }
 
                 // Normal Stock In / Stock Out
@@ -1189,20 +1113,6 @@
                             title: 'Rate/Price Missing!',
                             text: `❌ "${itm.product}" ka price/rate missing ya 0 hai! Bina price ke entry save nahi ho sakti.`
                         });
-                    }
-
-                    // Net Mode (NON-GST Stock Out) - Verify Cost Price
-                    if (action === 'STOCK_OUT' && itm.billType === 'NON-GST') {
-                        const directCP = Number(itm.costPrice) || 0;
-                        const masterProduct = dashData.items.find(i => ciEquals(i.warehouse, formData.warehouse) && ciEquals(i.product, itm.product) && millMatches(i.mill, itm.mill));
-                        const masterCP = masterProduct ? (Number(masterProduct.avgNetRate) || 0) : 0;
-                        if (directCP <= 0 && masterCP <= 0) {
-                            return Swal.fire({
-                                icon: 'error',
-                                title: 'Net Cost Price Missing!',
-                                text: `❌ "${itm.product}" ka Net Cost Price MasterStock me nahi hai! Is item ka Net Price save karein tabhi entry hogi.`
-                            });
-                        }
                     }
                 }
 
@@ -1313,18 +1223,20 @@
 
             const startEditing = (row) => {
                 setEditingRow(row);
-                const vals = {}; Object.keys(row).forEach(k => { if (k !== '_sheetRow' && k !== '_sheetName' && k !== 'Date') vals[k] = row[k]; });
+                const vals = {};
+                Object.keys(row).forEach(k => {
+                    const low = k.trim().toLowerCase();
+                    if (k !== '_sheetRow' && k !== '_sheetName' && k !== 'Date' && low !== 'cost price' && low !== 'profit') vals[k] = row[k];
+                });
                 setEditValues(vals);
             };
 
             const handleEditValueChange = (key, value) => {
                 setEditValues(prev => {
                     const newVals = { ...prev, [key]: value };
-                    if (modifySheet === 'SalesLog' && ['Qty', 'Rate', 'Discount', 'Freight', 'Recovered?', 'Cost Price'].includes(key)) {
+                    if (modifySheet === 'SalesLog' && ['Qty', 'Rate', 'Discount'].includes(key)) {
                         const qty = Number(newVals['Qty']) || 0, rate = Number(newVals['Rate']) || 0, disc = Number(newVals['Discount']) || 0;
-                        const amt = (qty * rate) - disc; newVals['Amount'] = amt;
-                        const freight = Number(newVals['Freight']) || 0, isRec = String(newVals['Recovered?']).toLowerCase().trim() === 'yes', cp = Number(newVals['Cost Price']) || 0;
-                        newVals['Profit'] = Number((amt - (qty * cp) - (isRec ? 0 : freight)).toFixed(2));
+                        newVals['Amount'] = (qty * rate) - disc;
                     }
                     if (modifySheet === 'PurchaseLog' && ['Qty', 'Price'].includes(key)) {
                         newVals['Amount'] = (Number(newVals['Qty']) || 0) * (Number(newVals['Price']) || 0);
@@ -1337,12 +1249,19 @@
                 if (!editingRow || !editingRow._sheetRow) return;
                 setBtn('saveEdit', true);
                 const actualSheet = editingRow._sheetName || modifySheet;
-                const numericFields = new Set(['Qty', 'Rate', 'Discount', 'Amount', 'Freight', 'Cost Price', 'Profit', 'Qty (KG)', 'Price']);
-                const valuesToSave = Object.fromEntries(Object.entries(editValues).map(([key, value]) => {
-                    if (!numericFields.has(key) || value === '') return [key, value];
-                    const number = Number(value);
-                    return [key, Number.isFinite(number) ? number : value];
-                }));
+                const numericFields = new Set(['Qty', 'Rate', 'Discount', 'Amount', 'Freight', 'Qty (KG)', 'Price']);
+                const valuesToSave = Object.fromEntries(
+                    Object.entries(editValues)
+                        .filter(([key]) => {
+                            const low = key.trim().toLowerCase();
+                            return low !== 'cost price' && low !== 'profit';
+                        })
+                        .map(([key, value]) => {
+                            if (!numericFields.has(key) || value === '') return [key, value];
+                            const number = Number(value);
+                            return [key, Number.isFinite(number) ? number : value];
+                        })
+                );
                 google.script.run.withSuccessHandler(res => {
                     if (res && res.status === 'success') { Toast.fire({ icon: 'success', title: res.message }); setEditingRow(null); handleModifySearch(); refreshData(); }
                     else Toast.fire({ icon: 'error', title: res && res.message ? res.message : 'Could not save this record.' });
@@ -1362,7 +1281,7 @@
                 });
             };
 
-            const isAutoCalcField = (key) => (modifySheet === 'SalesLog' && (key === 'Amount' || key === 'Profit')) || (modifySheet === 'PurchaseLog' && key === 'Amount') || (modifySheet === 'TransferLog' && key === 'Rate');
+            const isAutoCalcField = (key) => (modifySheet === 'SalesLog' && key === 'Amount') || (modifySheet === 'PurchaseLog' && key === 'Amount') || (modifySheet === 'TransferLog' && key === 'Rate');
 
             // ── Split-group detection for Modify > SalesLog ─────────────────────
             const modifyGroupInfo = useMemo(() => {
@@ -1391,7 +1310,8 @@
                 const seen = new Set(); const ordered = [];
                 modifyResults.forEach(row => {
                     Object.keys(row).forEach(k => {
-                        if (k.startsWith('_') || k === 'Bill Type' || k === 'BillType') return;
+                        const low = k.trim().toLowerCase();
+                        if (k.startsWith('_') || low === 'bill type' || low === 'billtype' || low === 'cost price' || low === 'profit') return;
                         if (!seen.has(k)) { seen.add(k); ordered.push(k); }
                     });
                 });
@@ -1403,7 +1323,8 @@
                 const seen = new Set(); const ordered = [];
                 logModal.data.forEach(row => {
                     Object.keys(row).forEach(k => {
-                        if (k.startsWith('_') || k === 'Bill Type' || k === 'BillType') return;
+                        const low = k.trim().toLowerCase();
+                        if (k.startsWith('_') || low === 'bill type' || low === 'billtype' || low === 'cost price' || low === 'profit') return;
                         if (!seen.has(k)) { seen.add(k); ordered.push(k); }
                     });
                 });
@@ -1775,7 +1696,7 @@
                                             <p className="text-[10px] opacity-70 mt-2">{mnItems.length} products in {OPERATOR_WH}</p>
                                         </div>
                                         <div className="bg-white rounded-2xl p-4 border border-slate-100 shadow-sm flex flex-col justify-between">
-                                            <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Today's MN Activity</p>
+                                            <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Today's Mukherjee Nagar Activity</p>
                                             <div className="grid grid-cols-3 md:flex gap-2 mt-3 flex-wrap">
                                                 <button onClick={() => showTodayEntries('Purchases', 'PurchaseLog', 'todayPurchase')} disabled={btnLoad.todayPurchase} className={`px-2 md:px-3 py-2.5 bg-blue-50 text-blue-700 rounded-xl text-[9px] font-black uppercase hover:bg-blue-600 hover:text-white transition disabled:opacity-60 ${btnLoad.todayPurchase ? 'btn-spin' : ''}`}>{btnLoad.todayPurchase ? '...' : '📥 Inward'}</button>
                                                 <button onClick={() => showTodayEntries('Sales', 'SalesLog', 'todaySales')} disabled={btnLoad.todaySales} className={`px-2 md:px-3 py-2.5 bg-emerald-50 text-emerald-700 rounded-xl text-[9px] font-black uppercase hover:bg-emerald-600 hover:text-white transition disabled:opacity-60 ${btnLoad.todaySales ? 'btn-spin' : ''}`}>{btnLoad.todaySales ? '...' : '📤 Sales'}</button>
@@ -1864,7 +1785,7 @@
                                 <div className="max-w-4xl mx-auto space-y-4 md:space-y-6">
                                     <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b pb-3">
                                         <h1 className="text-xl md:text-3xl font-black uppercase tracking-tighter text-slate-800">
-                                            {activeTab === 'in' ? '📥 MN — Stock Inward' : activeTab === 'out' ? '📤 MN — Sales Dispatch' : '🔄 Khera ↔ MN Transfer'}
+                                            {activeTab === 'in' ? '📥 Mukherjee Nagar — Stock Inward' : activeTab === 'out' ? '📤 Mukherjee Nagar — Sales Dispatch' : '🔄 Khera Kalan ↔ Mukherjee Nagar Transfer'}
                                         </h1>
                                         {(activeTab === 'in' || activeTab === 'out') && (
                                             <div className="grid grid-cols-2 w-full md:w-auto bg-slate-200 p-1 rounded-2xl gap-1">
@@ -2031,7 +1952,7 @@
                                                         </div>
                                                     ) : (
                                                         <div className="flex items-center px-3 py-2.5 rounded-xl bg-orange-50 border border-orange-200 text-orange-700 text-[11px] font-bold flex-1 min-w-[160px]">
-                                                            ⚡ Auto Rate (Khera ↔ MN system automatic)
+                                                            ⚡ Auto Rate (Khera Kalan ↔ Mukherjee Nagar system automatic)
                                                         </div>
                                                     )}
 
@@ -2194,7 +2115,7 @@
                                 <div className="max-w-6xl mx-auto space-y-4 md:space-y-6">
                                     <h1 className="text-xl md:text-3xl font-black uppercase tracking-tighter text-slate-800 text-center">Stock Alter — Mukherjee Nagar</h1>
                                     <div className="bg-amber-50 border-2 border-dashed border-amber-200 rounded-2xl p-3 md:p-4 text-center">
-                                        <p className="text-[11px] font-black text-amber-700 uppercase tracking-wider">Mukherjee Nagar Purchases, Sales &amp; Khera ↔ MN Transfers edit / delete karein</p>
+                                        <p className="text-[11px] font-black text-amber-700 uppercase tracking-wider">Mukherjee Nagar Purchases, Sales &amp; Khera Kalan ↔ Mukherjee Nagar Transfers edit / delete karein</p>
                                     </div>
                                     <div className="bg-white p-4 md:p-8 rounded-2xl md:rounded-[3rem] shadow-2xl border border-slate-100 space-y-4 md:space-y-6">
                                         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -2269,7 +2190,7 @@
                                             )}
                                             {modifySheet === 'SalesLog' && Object.keys(modifyGroupInfo).length > 0 && (
                                                 <div className="bg-blue-50 border-b border-blue-200 px-8 py-3">
-                                                    <p className="text-[10px] font-black text-blue-700 uppercase tracking-wider">🔗 Colored rows ek hi sale ki entries hain — stock alag cost-price batches se nikla tha (FIFO), isliye 2+ rows mein split hua hai. Edit/Delete har row apni qty/rate ke hisaab se karein.</p>
+                                                    <p className="text-[10px] font-black text-blue-700 uppercase tracking-wider">🔗 Colored rows ek hi sale ki entries hain — stock alag purchase batches se nikla tha (FIFO), isliye 2+ rows mein split hua hai. Edit/Delete har row apni qty/rate ke hisaab se karein.</p>
                                                 </div>
                                             )}
                                             <div className="scroll-top-table">
@@ -2293,7 +2214,7 @@
                                                                     {modifySheet === 'SalesLog' && (
                                                                         <td className="p-3 whitespace-nowrap">
                                                                             {isGrouped ? (
-                                                                                <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[9px] font-black bg-white border-2 border-current" title="Ek hi sale ka split — alag cost-price batches se">
+                                                                                <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[9px] font-black bg-white border-2 border-current" title="Ek hi sale ka split — alag batches se">
                                                                                     🔗 Split {grpInfo.part}/{grpInfo.total}
                                                                                 </span>
                                                                             ) : (
@@ -2336,7 +2257,7 @@
                                                                                         {showEditProductDD && (<div className="absolute left-0 top-full mt-1 w-72 bg-white border-2 border-blue-500 rounded-xl shadow-2xl z-[9999] max-h-44 overflow-y-auto">{masterItems.filter(m => !(editValues[key]) || m.name.toLowerCase().includes((editValues[key] || '').toLowerCase())).slice(0, 12).map((m, mi) => (<div key={mi} onMouseDown={(e) => { e.preventDefault(); handleEditValueChange(key, m.name); const millColKey = row._sheetName.startsWith('SalesLog') ? 'Mills' : 'Mill'; handleEditValueChange(millColKey, m.mill); setShowEditProductDD(false); }} className="px-3 py-2 cursor-pointer hover:bg-blue-600 hover:text-white border-b font-bold text-[10px] uppercase"><p>{m.name}</p><p className="opacity-50 text-[9px] normal-case">{m.mill}</p></div>))}</div>)}
                                                                                     </div>
                                                                                 );
-                                                                                if (isAutoCalcField(key) || key === 'Cost Price' || key === 'Profit') return (<input className="w-full min-w-[90px] p-2 border-2 border-slate-200 rounded-lg font-bold text-[10px] bg-slate-50 text-slate-400 cursor-not-allowed" value={editValues[key] !== undefined ? editValues[key] : val} readOnly title="Auto-calculated" />);
+                                                                                if (isAutoCalcField(key)) return (<input className="w-full min-w-[90px] p-2 border-2 border-slate-200 rounded-lg font-bold text-[10px] bg-slate-50 text-slate-400 cursor-not-allowed" value={editValues[key] !== undefined ? editValues[key] : val} readOnly title="Auto-calculated" />);
                                                                                 return (<input type={['Qty', 'Rate', 'Discount', 'Freight', 'Qty (KG)', 'Price'].includes(key) ? 'number' : 'text'} step={['Qty', 'Rate', 'Discount', 'Freight', 'Qty (KG)', 'Price'].includes(key) ? 'any' : undefined} className="w-full min-w-[80px] p-2 border-2 border-amber-300 rounded-lg font-bold text-[10px] bg-white" value={editValues[key] !== undefined ? editValues[key] : val} onChange={e => handleEditValueChange(key, e.target.value)} />);
                                                                             })() : (<span className="text-slate-700">{val !== undefined && val !== null && val !== "" ? fmtCell(val) : "-"}</span>)}
                                                                         </td>
