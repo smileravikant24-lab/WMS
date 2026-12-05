@@ -1453,7 +1453,7 @@
                     if (!grouped.has(key)) grouped.set(key, {
                         rowKey: key,
                         month: row._reportMonth, monthKey: row._reportMonthKey, name,
-                        revenue: 0, variableCost: 0, totalGP: 0,
+                        revenue: 0, variableCost: 0, totalGP: 0, totalQty: 0,
                         saleRateTotal: 0, saleRateQty: 0, buyPriceTotal: 0, buyPriceQty: 0,
                         partyItemsMap: new Map()
                     });
@@ -1461,15 +1461,14 @@
                     group.revenue += row._reportRevenue;
                     group.variableCost += row._reportVariableCost;
                     group.totalGP += row._reportProfit;
-                    if (salesReportView === 'product') {
-                        if (row._reportRate !== null) {
-                            group.saleRateTotal += row._reportRate * row._reportQty;
-                            group.saleRateQty += row._reportQty;
-                        }
-                        if (row._reportBuyPrice !== null) {
-                            group.buyPriceTotal += row._reportBuyPrice * row._reportQty;
-                            group.buyPriceQty += row._reportQty;
-                        }
+                    group.totalQty += row._reportQty;
+                    if (row._reportRate !== null) {
+                        group.saleRateTotal += row._reportRate * row._reportQty;
+                        group.saleRateQty += row._reportQty;
+                    }
+                    if (row._reportBuyPrice !== null) {
+                        group.buyPriceTotal += row._reportBuyPrice * row._reportQty;
+                        group.buyPriceQty += row._reportQty;
                     }
                     const detailParty = salesReportView === 'party' ? '' : row._reportParty;
                     const detailItem = salesReportView === 'product' ? '' : row._reportProduct;
@@ -1503,6 +1502,7 @@
                         return {
                             ...row,
                             partyItems,
+                            uniquePartiesCount: new Set(partyItems.map(item => item.party).filter(Boolean)).size,
                             pctRevenue: totals.revenue ? row.revenue / totals.revenue * 100 : 0,
                             pctGP: row.revenue ? row.totalGP / row.revenue * 100 : 0,
                             partyNames: partyItems.map(item => item.party).join('\n'),
@@ -2973,7 +2973,7 @@
                                                                 {[
                                                                     { key: 'monthKey', label: 'Month', value: row => row.month, numeric: false },
                                                                     { key: 'name', label: salesReportView === 'po' ? 'PO No' : salesReportView === 'party' ? 'Party' : salesReportView === 'sales' ? 'Sales Person' : salesReportView === 'mills' ? 'Mill' : salesReportView === 'product' ? 'Product' : 'Warehouse', value: row => row.name, numeric: false },
-                                                                    ...(salesReportView === 'po' ? [
+                                                                    ...(salesReportView === 'po' || salesReportView === 'mills' ? [
                                                                         { key: 'partyNames', label: 'Party Name', value: row => row.partyNames, numeric: false },
                                                                         { key: 'items', label: 'Item', value: row => row.items, numeric: false },
                                                                         { key: 'itemQtys', label: 'Qty', value: row => row.itemQtys, numeric: false },
@@ -3001,8 +3001,10 @@
                                                         </thead>
                                                         <tbody className="divide-y divide-slate-100">
                                                             {salesReportTableRows.length ? salesReportTableRows.flatMap((row, index) => {
-                                                                if (salesReportView === 'po') {
+                                                                if (salesReportView === 'po' || (salesReportView === 'mills' && expandedSalesReportRows[row.rowKey])) {
                                                                     const detailRows = row.partyItems.length ? row.partyItems : [null];
+                                                                    const isMillsView = salesReportView === 'mills';
+                                                                    const toggleExpand = isMillsView ? () => setExpandedSalesReportRows(prev => ({ ...prev, [row.rowKey]: !prev[row.rowKey] })) : undefined;
                                                                     return detailRows.map((item, itemIndex) => {
                                                                         const isFirstRow = itemIndex === 0;
                                                                         const isFirstPartyRow = item && (itemIndex === 0 || row.partyItems[itemIndex - 1].party !== item.party);
@@ -3012,9 +3014,18 @@
                                                                                 row.partyItems[itemIndex + partyRowSpan].party === item.party) partyRowSpan++;
                                                                         }
                                                                         return (
-                                                                            <tr key={`${row.monthKey}-${row.name}-${index}-${itemIndex}`} className="hover:bg-blue-50">
+                                                                            <tr key={`${row.monthKey}-${row.name}-${index}-${itemIndex}`} onClick={toggleExpand} className={`${isMillsView ? 'cursor-pointer bg-blue-50/40' : ''} hover:bg-blue-50`}>
                                                                                 {isFirstRow && <td rowSpan={detailRows.length} className="p-3 text-slate-500 whitespace-nowrap">{row.month}</td>}
-                                                                                {isFirstRow && <td rowSpan={detailRows.length} className="p-3 font-bold text-slate-800">{row.name}</td>}
+                                                                                {isFirstRow && (
+                                                                                    <td rowSpan={detailRows.length} className="p-3 font-bold text-slate-800">
+                                                                                        {isMillsView ? (
+                                                                                            <span className="inline-flex items-center gap-1.5">
+                                                                                                <span className="text-[10px] text-blue-600">▼</span>
+                                                                                                <span>{row.name}</span>
+                                                                                            </span>
+                                                                                        ) : row.name}
+                                                                                    </td>
+                                                                                )}
                                                                                 {item ? (isFirstPartyRow && <td rowSpan={partyRowSpan} className="p-3 font-semibold">{item.party}</td>) : <td className="p-3 font-semibold">-</td>}
                                                                                 <td className="p-3">{item ? item.item : '-'}</td>
                                                                                 <td className="p-3 text-right">{item ? n2(item.qty) : '-'}</td>
@@ -3028,6 +3039,29 @@
                                                                             </tr>
                                                                         );
                                                                     });
+                                                                }
+                                                                if (salesReportView === 'mills') {
+                                                                    return [
+                                                                        <tr key={`${row.monthKey}-${row.name}-${index}`} onClick={() => setExpandedSalesReportRows(prev => ({ ...prev, [row.rowKey]: true }))} className="cursor-pointer transition hover:bg-blue-50">
+                                                                            <td className="p-3 text-slate-500 whitespace-nowrap">{row.month}</td>
+                                                                            <td className="p-3 font-bold text-slate-800">
+                                                                                <span className="inline-flex items-center gap-1.5">
+                                                                                    <span className="text-[10px] text-blue-600">▶</span>
+                                                                                    <span>{row.name}</span>
+                                                                                </span>
+                                                                            </td>
+                                                                            <td className="p-3 font-semibold text-slate-500">{row.uniquePartiesCount} {row.uniquePartiesCount === 1 ? 'Party' : 'Parties'}</td>
+                                                                            <td className="p-3 text-slate-500">{row.partyItems.length} {row.partyItems.length === 1 ? 'Item' : 'Items'}</td>
+                                                                            <td className="p-3 text-right font-semibold">{n2(row.totalQty)}</td>
+                                                                            <td className="p-3 text-right whitespace-nowrap">{row.salePrice === null ? '-' : `₹${n2(row.salePrice, true)}`}</td>
+                                                                            <td className="p-3 text-right whitespace-nowrap">{row.buyPrice === null ? '-' : `₹${n2(row.buyPrice, true)}`}</td>
+                                                                            <td className="p-3 text-right whitespace-nowrap">₹{n2(row.revenue, true)}</td>
+                                                                            <td className="p-3 text-right">{row.pctRevenue.toFixed(2)}%</td>
+                                                                            <td className="p-3 text-right whitespace-nowrap">₹{n2(row.variableCost, true)}</td>
+                                                                            <td className="p-3 text-right font-black text-emerald-700 whitespace-nowrap">₹{n2(row.totalGP, true)}</td>
+                                                                            <td className="p-3 text-right"><span className={`px-2 py-1 rounded-full font-bold ${row.pctGP < 0 ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'}`}>{row.pctGP.toFixed(2)}%</span></td>
+                                                                        </tr>
+                                                                    ];
                                                                 }
                                                                 const isExpanded = !!expandedSalesReportRows[row.rowKey];
                                                                 const colCount = salesReportView === 'product' ? 9 : 7;
@@ -3100,7 +3134,7 @@
                                                                 }
                                                                 return out;
                                                             }) : (
-                                                                <tr><td colSpan={salesReportView === 'po' ? 12 : salesReportView === 'product' ? 9 : 7} className="p-12 text-center text-slate-400 font-bold">No data for the selected filters.</td></tr>
+                                                                <tr><td colSpan={salesReportView === 'po' || salesReportView === 'mills' ? 12 : salesReportView === 'product' ? 9 : 7} className="p-12 text-center text-slate-400 font-bold">No data for the selected filters.</td></tr>
                                                             )}
                                                         </tbody>
                                                     </table>
