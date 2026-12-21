@@ -971,11 +971,11 @@
             }, [selectedWH, dashData.items, dashSearch]);
 
             const itemStats = useMemo(() => {
-                if (!formData.product || !formData.warehouse) return { qty: 0, avgGST: 0, avgNetRate: 0 };
+                if (!formData.product || !formData.warehouse) return { qty: 0, avgB: 0, avgNetRate: 0 };
                 const withDerivedNet = (item) => {
-                    const gst = Number(item.avgGST) || 0;
+                    const bRate = Number(item.avgB) || 0;
                     const net = Number(item.avgNetRate) || 0;
-                    return { ...item, avgNetRate: net > 0 ? net : (gst > 0 ? Number((gst * 1.09).toFixed(2)) : 0) };
+                    return { ...item, avgNetRate: net > 0 ? net : (bRate > 0 ? Number((bRate * 1.09).toFixed(2)) : 0) };
                 };
                 // 1) Match warehouse + product + mill
                 const match1 = dashData.items.find(i => 
@@ -992,7 +992,7 @@
                 );
                 if (match2) return withDerivedNet(match2);
 
-                return { qty: 0, avgGST: 0, avgNetRate: 0 };
+                return { qty: 0, avgB: 0, avgNetRate: 0 };
             }, [formData.product, formData.warehouse, formData.mill, dashData.items]);
 
             // Track stock in other warehouses for this product
@@ -1004,7 +1004,7 @@
             }, [formData.product, formData.warehouse, dashData.items]);
 
             // Price Freeze indicator: stock 0 hai lekin last rate saved hai (frozen)
-            const isFrozenRate = useMemo(() => (Number(itemStats.qty) || 0) === 0 && ((Number(itemStats.avgGST) || 0) > 0 || (Number(itemStats.avgNetRate) || 0) > 0), [itemStats]);
+            const isFrozenRate = useMemo(() => (Number(itemStats.qty) || 0) === 0 && ((Number(itemStats.avgB) || 0) > 0 || (Number(itemStats.avgNetRate) || 0) > 0), [itemStats]);
 
             const currentTotal = useMemo(() => {
                 const subTotal = (Number(formData.qty) || 0) * (Number(formData.price) || 0);
@@ -1016,9 +1016,9 @@
             const KHERA_MN_TRANSFER_DIFF = 1.5;
             const transferPricingPreview = useMemo(() => {
                 if (activeTab !== 'transfer' || !formData.product || !formData.warehouse || !formData.toWarehouse) return null;
-                const avgGst = Number(itemStats.avgGST) || 0;
+                const avgB = Number(itemStats.avgB) || 0;
                 const avgNet = Number(itemStats.avgNetRate) || 0;
-                const baseRate = avgGst > 0 ? avgGst : (avgNet > 0 ? Number((avgNet / 1.09).toFixed(2)) : 0);
+                const baseRate = avgB > 0 ? avgB : (avgNet > 0 ? Number((avgNet / 1.09).toFixed(2)) : 0);
                 if (baseRate <= 0) return null;
                 if (ciEquals(formData.warehouse, 'Khera Kalan') && ciEquals(formData.toWarehouse, 'Mukherjee Nagar')) {
                     const finalRate = Number((baseRate + KHERA_MN_TRANSFER_DIFF).toFixed(2));
@@ -1036,7 +1036,7 @@
                 if (!formData.product || !formData.warehouse) return;
                 if (activeTab === 'out') {
                     if (isNetMode) { const avgNetRate = Number(itemStats.avgNetRate) || 0; setFormData(prev => ({ ...prev, price: avgNetRate > 0 ? avgNetRate.toString() : '' })); }
-                    else { const avgGST = Number(itemStats.avgGST) || 0; setFormData(prev => ({ ...prev, price: avgGST > 0 ? avgGST.toString() : '' })); }
+                    else { const avgB = Number(itemStats.avgB) || 0; setFormData(prev => ({ ...prev, price: avgB > 0 ? avgB.toString() : '' })); }
                 } else if (activeTab === 'transfer') {
                     setFormData(prev => ({ ...prev, price: transferPricingPreview && transferPricingPreview.finalRate > 0 ? String(transferPricingPreview.finalRate) : '' }));
                 }
@@ -1801,7 +1801,7 @@
                                                 <tbody className="divide-y divide-slate-100">
                                                     {tableData.length > 0 ? tableData.map((item, i) => {
                                                         const rowQty = Number(item.qty) || 0;
-                                                        const rowRate = Number(item.avgGST) > 0 ? Number(item.avgGST) : (Number(item.avgNetRate) > 0 ? Number(item.avgNetRate) : 0);
+                                                        const rowRate = Number(item.avgB) > 0 ? Number(item.avgB) : (Number(item.avgNetRate) > 0 ? Number(item.avgNetRate) : 0);
                                                         const isFrozen = rowQty === 0 && rowRate > 0;
                                                         return (
                                                             <tr key={i} className="hover:bg-blue-50/40 transition">
@@ -1960,7 +1960,7 @@
                                                                     !isNetMode ? (
                                                                         <div className={`rounded-2xl p-4 border ${isFrozenRate ? 'bg-sky-50 border-sky-300' : 'bg-emerald-50 border-emerald-200'}`}>
                                                                             <p className={`text-[11px] font-black uppercase tracking-widest ${isFrozenRate ? 'text-sky-600' : 'text-emerald-600'}`}>{isFrozenRate ? 'Last Rate (Stock 0)' : 'Current Rate'}</p>
-                                                                            <p className={`text-xl font-black ${isFrozenRate ? 'text-sky-700' : 'text-emerald-700'}`}>₹{n2(itemStats.avgGST || 0, true)} {isFrozenRate && <span className="frozen-badge">LAST</span>}</p>
+                                                                            <p className={`text-xl font-black ${isFrozenRate ? 'text-sky-700' : 'text-emerald-700'}`}>₹{n2(itemStats.avgB || 0, true)} {isFrozenRate && <span className="frozen-badge">LAST</span>}</p>
                                                                         </div>
                                                                     ) : (
                                                                         <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4">
