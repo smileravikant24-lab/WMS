@@ -1341,8 +1341,8 @@
             // ── Split-group detection for Modify > SalesLog ─────────────────────
             const modifyGroupInfo = useMemo(() => {
                 if (modifySheet !== 'SalesLog' || modifyResults.length === 0) return {};
-                const keyOf = (row) => ['Date','Pad No.','Bill No.','Party Name','Mills','Product','Warehouse','Bill Type']
-                    .map(k => (row[k] !== undefined ? row[k] : '')).join('||');
+                const keyOf = (row) => ['Date','Pad No.','Bill No.','Party Name','Mills','Product','Warehouse','Seller Category']
+                    .map(k => (row[k] !== undefined ? row[k] : (k === 'Seller Category' && row['Bill Type'] !== undefined ? row['Bill Type'] : ''))).join('||');
                 const groups = {};
                 modifyResults.forEach((row, idx) => {
                     const k = keyOf(row);
@@ -1365,7 +1365,7 @@
                 const seen = new Set(); const ordered = [];
                 modifyResults.forEach(row => {
                     Object.keys(row).forEach(k => {
-                        if (k.startsWith('_') || k === 'Bill Type' || k === 'BillType') return;
+                        if (k.startsWith('_') || k === 'Seller Category' || k === 'Bill Type' || k === 'BillType') return;
                         if (!seen.has(k)) { seen.add(k); ordered.push(k); }
                     });
                 });
@@ -1377,7 +1377,7 @@
                 const seen = new Set(); const ordered = [];
                 logModal.data.forEach(row => {
                     Object.keys(row).forEach(k => {
-                        if (k.startsWith('_') || k === 'Bill Type' || k === 'BillType') return;
+                        if (k.startsWith('_') || k === 'Seller Category' || k === 'Bill Type' || k === 'BillType') return;
                         if (!seen.has(k)) { seen.add(k); ordered.push(k); }
                     });
                 });
@@ -2266,7 +2266,7 @@
                                                                         <td key={j} className="p-3 whitespace-nowrap min-w-[100px]">
                                                                             {!hasField ? (<span className="text-slate-300">–</span>) : isEditing && key !== 'Date' ? (() => {
                                                                                 if (['Warehouse', 'From', 'To'].includes(key)) return (<select className="w-full min-w-[140px] p-2 border-2 border-amber-300 rounded-lg font-bold text-[10px] bg-white" value={editValues[key] !== undefined ? editValues[key] : val} onChange={e => handleEditValueChange(key, e.target.value)}><option value="">-- Select --</option>{WAREHOUSES.map(w => <option key={w} value={w}>{w}</option>)}</select>);
-                                                                                if (key === 'Bill Type' || key === 'BillType') return (<select className="w-full min-w-[110px] p-2 border-2 border-amber-300 rounded-lg font-bold text-[10px] bg-white" value={editValues[key] !== undefined ? editValues[key] : val} onChange={e => handleEditValueChange(key, e.target.value)}><option value="B">B</option><option value="N">N</option></select>);
+                                                                                if (key === 'Seller Category' || key === 'Bill Type' || key === 'BillType') return (<select className="w-full min-w-[110px] p-2 border-2 border-amber-300 rounded-lg font-bold text-[10px] bg-white" value={editValues[key] !== undefined ? editValues[key] : val} onChange={e => handleEditValueChange(key, e.target.value)}><option value="B">B</option><option value="N">N</option></select>);
                                                                                 if (key === 'Sales Person') {
                                                                                     const selectedPerson = editValues[key] !== undefined ? editValues[key] : val;
                                                                                     const salesPersonOptions = [...new Set([selectedPerson, ...SALES_PERSONS].filter(Boolean))];
