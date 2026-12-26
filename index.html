@@ -450,6 +450,7 @@
 
             const [historyFromDate, setHistoryFromDate] = useState(new Date().toISOString().split('T')[0]);
             const [historyToDate, setHistoryToDate] = useState(new Date().toISOString().split('T')[0]);
+            const [historyWarehouse, setHistoryWarehouse] = useState('');
             const [modifySheet, setModifySheet] = useState('SalesLog');
             const [modifyWarehouse, setModifyWarehouse] = useState('');
             const [modifyParty, setModifyParty] = useState('');
@@ -834,14 +835,15 @@
             const fetchHistoryRange = (type, baseSheetName, btnKey) => {
                 if (historyFromDate > historyToDate) return Toast.fire({ icon: 'warning', title: 'From Date should be before To Date!' });
                 setBtn(btnKey, true);
+                const whLabel = historyWarehouse ? ' — ' + historyWarehouse : ' — All Warehouses';
                 google.script.run.withSuccessHandler(res => {
                     let data = []; try { data = JSON.parse(res); } catch(e) {}
                     if (data.length === 0) Toast.fire({ icon: 'info', title: 'No Record Found' });
                     setLogModal({
-                        show: true, title: type + ' (' + historyFromDate + ' to ' + historyToDate + ')', data,
-                        refreshQuery: { kind: 'range', sheet: baseSheetName, from: historyFromDate, to: historyToDate }
+                        show: true, title: type + whLabel + ' (' + historyFromDate + ' to ' + historyToDate + ')', data,
+                        refreshQuery: { kind: 'range', sheet: baseSheetName, from: historyFromDate, to: historyToDate, warehouse: historyWarehouse }
                     }); setBtn(btnKey, false);
-                }).withFailureHandler(err => { setBtn(btnKey, false); Toast.fire({ icon: 'error', title: err.message }); }).getLogsByDateRange(baseSheetName, historyFromDate, historyToDate);
+                }).withFailureHandler(err => { setBtn(btnKey, false); Toast.fire({ icon: 'error', title: err.message }); }).getLogsByDateRange(baseSheetName, historyFromDate, historyToDate, historyWarehouse);
             };
 
             const refreshLogModal = () => {
@@ -864,7 +866,7 @@
                 };
                 const request = google.script.run.withSuccessHandler(success).withFailureHandler(failure);
                 if (query.kind === 'today') request.getTodayLog(query.sheet);
-                else request.getLogsByDateRange(query.sheet, query.from, query.to);
+                else request.getLogsByDateRange(query.sheet, query.from, query.to, query.warehouse || '');
             };
 
             const searchAllLogs = (query, isAutomatic = false) => {
@@ -2123,9 +2125,10 @@
                                 <div className="max-w-6xl mx-auto space-y-6">
                                     <h1 className="text-3xl font-black uppercase tracking-tighter text-slate-800 text-center">Stock History</h1>
                                     <div className="bg-white p-10 rounded-[3rem] shadow-2xl border border-slate-100 space-y-8 text-center flex flex-col items-center">
-                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 w-full max-w-lg">
+                                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 w-full max-w-3xl">
                                             <div className="space-y-2"><label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">From Date</label><input type="date" className="w-full p-4 bg-slate-50 rounded-2xl border-2 border-blue-100 font-bold text-lg text-center shadow-inner outline-none focus:ring-2 focus:ring-blue-500" value={historyFromDate} onChange={e => setHistoryFromDate(e.target.value)} /></div>
                                             <div className="space-y-2"><label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">To Date</label><input type="date" className="w-full p-4 bg-slate-50 rounded-2xl border-2 border-emerald-100 font-bold text-lg text-center shadow-inner outline-none focus:ring-2 focus:ring-emerald-500" value={historyToDate} onChange={e => setHistoryToDate(e.target.value)} /></div>
+                                            <div className="space-y-2"><label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Warehouse</label><select className="w-full p-4 bg-slate-50 rounded-2xl border-2 border-orange-100 font-bold text-base text-center shadow-inner outline-none focus:ring-2 focus:ring-orange-500" value={historyWarehouse} onChange={e => setHistoryWarehouse(e.target.value)}><option value="">All Warehouses</option>{WAREHOUSES.map(w => <option key={w} value={w}>{w}</option>)}</select></div>
                                         </div>
                                         <div className="flex flex-wrap gap-2 justify-center">
                                             {[
@@ -2133,6 +2136,7 @@
                                                 { label: 'Last 7 Days', fn: () => { const t = new Date(); const f = new Date(t); f.setDate(t.getDate() - 7); setHistoryFromDate(f.toISOString().split('T')[0]); setHistoryToDate(t.toISOString().split('T')[0]); } },
                                                 { label: 'Last 30 Days', fn: () => { const t = new Date(); const f = new Date(t); f.setDate(t.getDate() - 30); setHistoryFromDate(f.toISOString().split('T')[0]); setHistoryToDate(t.toISOString().split('T')[0]); } },
                                                 { label: 'This Month', fn: () => { const t = new Date(); setHistoryFromDate(new Date(t.getFullYear(), t.getMonth(), 1).toISOString().split('T')[0]); setHistoryToDate(t.toISOString().split('T')[0]); } },
+                                                { label: 'All Time', fn: () => { const t = new Date().toISOString().split('T')[0]; setHistoryFromDate('2020-01-01'); setHistoryToDate(t); } },
                                             ].map(q => (<button key={q.label} onClick={q.fn} className="px-4 py-2 bg-slate-100 hover:bg-slate-900 hover:text-white rounded-xl text-[10px] font-black uppercase transition">{q.label}</button>))}
                                         </div>
                                         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 w-full">
