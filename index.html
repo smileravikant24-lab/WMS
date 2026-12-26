@@ -451,12 +451,14 @@
             const [historyFromDate, setHistoryFromDate] = useState(new Date().toISOString().split('T')[0]);
             const [historyToDate, setHistoryToDate] = useState(new Date().toISOString().split('T')[0]);
             const [modifySheet, setModifySheet] = useState('SalesLog');
+            const [modifyWarehouse, setModifyWarehouse] = useState('');
             const [modifyParty, setModifyParty] = useState('');
             const [modifyProduct, setModifyProduct] = useState('');
             const [modifyFromDate, setModifyFromDate] = useState('');
             const [modifyToDate, setModifyToDate] = useState('');
             const [modifyDatePreset, setModifyDatePreset] = useState('');
             const modifySheetInputRef = useRef(null);
+            const modifyWarehouseInputRef = useRef(null);
             const modifyPartyInputRef = useRef(null);
             const modifyProductInputRef = useRef(null);
             const modifyFromDateInputRef = useRef(null);
@@ -768,16 +770,16 @@
                         catch (err) { finish(err); }
                     })
                     .withFailureHandler(finish)
-                    .getPartiesFromSheet(modifySheet);
+                    .getPartiesFromSheet(modifySheet, modifyWarehouse);
                 google.script.run
                     .withSuccessHandler(res => {
                         try { setSheetProducts(JSON.parse(res)); finish(); }
                         catch (err) { finish(err); }
                     })
                     .withFailureHandler(finish)
-                    .getProductsFromSheet(modifySheet);
+                    .getProductsFromSheet(modifySheet, modifyWarehouse);
             };
-            useEffect(() => { loadModifyOptions(); }, [activeTab, modifySheet]);
+            useEffect(() => { loadModifyOptions(); }, [activeTab, modifySheet, modifyWarehouse]);
             useEffect(() => {
                 if (activeTab === 'salesreport' && salesReportStatus === 'idle') loadSalesReport();
             }, [activeTab, salesReportStatus]);
@@ -1218,6 +1220,7 @@
             // ── Modify ───────────────────────────────────────────────────────────
             const getModifyFilters = () => ({
                 sheet: modifySheetInputRef.current ? modifySheetInputRef.current.value : modifySheet,
+                warehouse: modifyWarehouseInputRef.current ? modifyWarehouseInputRef.current.value : modifyWarehouse,
                 party: modifyPartyInputRef.current ? modifyPartyInputRef.current.value : modifyParty,
                 product: modifyProductInputRef.current ? modifyProductInputRef.current.value : modifyProduct,
                 from: modifyFromDateInputRef.current ? modifyFromDateInputRef.current.value : modifyFromDate,
@@ -1227,7 +1230,7 @@
             const handleModifySearch = (isAutomatic = false) => {
                 if (!isAutomatic) {
                     const filters = getModifyFilters();
-                    if (!filters.party && !filters.product && !filters.from && !filters.to) return Toast.fire({ icon: 'warning', title: 'Enter search filters!' });
+                    if (!filters.warehouse && !filters.party && !filters.product && !filters.from && !filters.to) return Toast.fire({ icon: 'warning', title: 'Enter search filters!' });
                     modifySearchRequested.current = true;
                     modifySearchQuery.current = filters;
                     setModifySearchMessage('Searching records...');
@@ -1268,9 +1271,9 @@
                 const query = modifySearchQuery.current;
                 const request = google.script.run.withSuccessHandler(searchSuccess).withFailureHandler(searchFailure);
                 if (!query.party && !query.product) {
-                    request.getLogsByDateRange(query.sheet, query.from, query.to);
+                    request.getLogsByDateRange(query.sheet, query.from || '2000-01-01', query.to || '2099-12-31', query.warehouse || '');
                 } else {
-                    request.searchRecords(query.sheet, query.party, query.product, query.from, query.to);
+                    request.searchRecords(query.sheet, query.party, query.product, query.from, query.to, query.warehouse || '');
                 }
             };
 
@@ -2164,16 +2167,23 @@
                                 <div className="max-w-6xl mx-auto space-y-6">
                                     <h1 className="text-3xl font-black uppercase tracking-tighter text-slate-800 text-center">Modify Records</h1>
                                     <div className="bg-amber-50 border-2 border-dashed border-amber-200 rounded-2xl p-4 text-center">
-                                        <p className="text-[11px] font-black text-amber-700 uppercase tracking-wider">Search by Party Name, Product Name, Date Range, or any combination</p>
+                                        <p className="text-[11px] font-black text-amber-700 uppercase tracking-wider">Search by Warehouse, Party Name, Product Name, Date Range, or any combination</p>
                                     </div>
                                     <div className="bg-white p-8 rounded-[3rem] shadow-2xl border border-slate-100 space-y-6">
-                                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                                             <div className="space-y-1">
                                                 <label className="text-[10px] font-black text-slate-400 uppercase ml-2">Select Log</label>
-                                                <select ref={modifySheetInputRef} className="w-full p-4 bg-slate-50 rounded-2xl font-bold shadow-inner" value={modifySheet} onChange={e => { setModifySheet(e.target.value); setModifyParty(''); setModifyProduct(''); setModifyResults([]); setModifySearchMessage(''); setEditingRow(null); setModifyFromDate(''); setModifyToDate(''); setModifyDatePreset(''); modifySearchRequested.current = false; modifySearchQuery.current = null; }}>
+                                                <select ref={modifySheetInputRef} className="w-full p-4 bg-slate-50 rounded-2xl font-bold shadow-inner" value={modifySheet} onChange={e => { setModifySheet(e.target.value); setModifyWarehouse(''); setModifyParty(''); setModifyProduct(''); setModifyResults([]); setModifySearchMessage(''); setEditingRow(null); setModifyFromDate(''); setModifyToDate(''); setModifyDatePreset(''); modifySearchRequested.current = false; modifySearchQuery.current = null; }}>
                                                     <option value="SalesLog">Sales Log</option>
                                                     <option value="PurchaseLog">Purchase Log</option>
                                                     <option value="TransferLog">Transfer Log</option>
+                                                </select>
+                                            </div>
+                                            <div className="space-y-1">
+                                                <label className="text-[10px] font-black text-slate-400 uppercase ml-2">Warehouse</label>
+                                                <select ref={modifyWarehouseInputRef} className="w-full p-4 bg-slate-50 rounded-2xl font-bold shadow-inner" value={modifyWarehouse} onChange={e => { setModifyWarehouse(e.target.value); setModifySearchMessage(''); setEditingRow(null); }}>
+                                                    <option value="">All Warehouses</option>
+                                                    {WAREHOUSES.map(w => <option key={w} value={w}>{w}</option>)}
                                                 </select>
                                             </div>
                                             <div className="space-y-1 relative">
